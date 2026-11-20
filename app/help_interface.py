@@ -3,11 +3,12 @@ import re
 import sys
 
 import markdown
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import QEvent, Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QWidget, QLabel, QVBoxLayout, QStackedWidget, QScroller, QScrollerProperties, QSizePolicy
 from qfluentwidgets import qconfig, ScrollArea, Pivot, TextBrowser, setCustomStyleSheet, PushButton, FluentIcon
 from .common.style_sheet import StyleSheet
+from .common.accent import accent_html
 from module.localization import tr
 
 
@@ -62,6 +63,8 @@ class HelpInterface(ScrollArea):
         # 已渲染的标签页与它们的 HTML，供主题切换/语言切换时复用，避免重复跑 markdown。
         self._docContent = {}
         self._builtDocs = set()
+        # 强调色变化时仍隐藏的标签页，等显示时再套用新强调色。
+        self._pendingAccent = set()
         self.scrollWidget = QWidget()
         self.vBoxLayout = QVBoxLayout(self.scrollWidget)
 
@@ -81,8 +84,11 @@ class HelpInterface(ScrollArea):
         self.__initCard()
         self.__initLayout()
         for attr in DOC_OF_TAB:
-            getattr(self, attr).anchorClicked.connect(self.open_url)
+            widget = getattr(self, attr)
+            widget.anchorClicked.connect(self.open_url)
+            widget.installEventFilter(self)
         qconfig.themeChanged.connect(self.__themeChanged)
+        qconfig.themeColorChanged.connect(self.__accentChanged)
 
     def __initWidget(self):
         self.setWidget(self.scrollWidget)
@@ -125,16 +131,18 @@ class HelpInterface(ScrollArea):
         self._applyDoc(name)
 
     def _applyDoc(self, name):
-        """把已渲染的 HTML 写入对应标签页，暗色主题下修正表格边框颜色。"""
+        """把已渲染的 HTML 写入对应标签页：暗色修正表格边框，强调色随主题色走。"""
         html = self._docContent.get(name)
         if html is None:
             return
-        label = getattr(self, name)
+        widget = getattr(self, name)
+        position = widget.verticalScrollBar().value()
         if qconfig.theme.name == "DARK":
-            label.setText(html.replace("border: 1px solid black;", "border: 1px solid white;"))
-        else:
-            label.setText(html)
-        label.setOpenExternalLinks(True)
+            html = html.replace("border: 1px solid black;", "border: 1px solid white;")
+        widget.setText(accent_html(html))
+        widget.verticalScrollBar().setValue(position)
+        widget.setOpenExternalLinks(True)
+        self._pendingAccent.discard(name)
 
     def _read_doc(self, base_name, skip_lines=1, site_links=False):
         path = self._get_localized_doc_path(base_name)
@@ -189,6 +197,7 @@ class HelpInterface(ScrollArea):
         rebuild = [name for name in DOC_OF_TAB if name in self._builtDocs]
         self._builtDocs.clear()
         self._docContent.clear()
+        self._pendingAccent.clear()
         for name in rebuild:
             self._ensureDocBuilt(name)
         for attr, position in positions.items():
@@ -222,17 +231,17 @@ class HelpInterface(ScrollArea):
             QTextBrowser {
                 background: transparent;
                 border: none;
-                selection-background-color: #f18cb9;
+                selection-background-color: --ThemeColorPrimary;
             }
             QTextBrowser:hover {
                 background: transparent;
                 border: none;
-                selection-background-color: #f18cb9;
+                selection-background-color: --ThemeColorPrimary;
             }
             QTextBrowser:focus {
                 background: transparent;
                 border: none;
-                selection-background-color: #f18cb9;
+                selection-background-color: --ThemeColorPrimary;
             }
             
             QScrollBar:vertical {
@@ -309,3 +318,17 @@ class HelpInterface(ScrollArea):
         # 只重设已经渲染过的标签页，未渲染的会在首次打开时按当时主题生成。
         for name in list(self._builtDocs):
             self._applyDoc(name)
+
+    def __accentChanged(self):
+        # 强调色动画期间只重设可见页，隐藏页等显示时再套用，避免反复解析六份大文档。
+        for name in list(self._builtDocs):
+            if getattr(self, name).isVisible():
+                self._applyDoc(name)
+            else:
+                self._pendingAccent.add(name)
+
+    def eventFilter(self, watched, event):
+        name = watched.objectName()
+        if event.type() == QEvent.Type.Show and name in self._pendingAccent:
+            self._applyDoc(name)
+        return super().eventFilter(watched, event)
