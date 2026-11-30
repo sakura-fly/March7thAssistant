@@ -12,7 +12,7 @@ from zipfile import BadZipFile, ZipFile
 import requests
 
 from module.config import cfg
-from module.config.platform import get_control_backend, get_ui_profile
+from module.config.platform import get_adb_display, get_control_backend, get_ui_profile
 from module.game.adb import AdbGameController
 from module.game.adb_transport import (
     RESOLUTION, Adb, AdbError, check_adb_environment, find_managed_adb, list_adb_devices,
@@ -39,7 +39,8 @@ CHECK_KEYS = ("adb", "server", "device", "android", "inject", "service", "displa
 
 PASS, WARN, FAIL, SKIP = "pass", "warn", "fail", "skip"
 
-_ADB_CONFIG_KEYS = ("adb_path", "adb_serial", "adb_device_type", "adb_service_jar", "adb_tap_ms")
+_ADB_CONFIG_KEYS = ("adb_path", "adb_serial", "adb_device_type", "adb_service_jar", "adb_tap_ms",
+                    "adb_resolution")
 
 
 @dataclass(frozen=True)
@@ -73,7 +74,9 @@ def adb_config(config=None, **overrides):
         values = vars(config).copy()
     else:
         values = {key: config.get_value(key) for key in _ADB_CONFIG_KEYS}
-    values.update(ui_profile="touch_720", control_backend="adb")
+    # 环境检查按目标预设准备形态：1080p 用 PC 素材，720p 用触屏素材。
+    profile = "pc_1080" if get_adb_display(SimpleNamespace(**values))[0] == (1920, 1080) else "touch_720"
+    values.update(ui_profile=profile, control_backend="adb")
     values.update(overrides)
     return SimpleNamespace(**values)
 
@@ -241,7 +244,7 @@ def connect_device(address, config=None):
 
 # ---------- 错误指引 ----------
 
-def error_guide(code, state=None):
+def error_guide(code, state=None, *, resolution=None):
     """错误码对应的下一步做法。未收录的错误码返回通用提示。"""
     if code == "device_not_ready" and state == "unauthorized":
         return tr("手机上会弹出“允许 USB 调试吗？”，勾选“一律允许”后点“确定”。没有弹窗时重新插拔数据线，"
@@ -264,7 +267,7 @@ def error_guide(code, state=None):
         "android_version": tr("ADB 模式需要 Android 10 或更高版本，请换一台设备，或改用模拟器。"),
         "display_size": tr("读不到设备的屏幕分辨率。解锁设备并保持亮屏后重试。"),
         "device_type": tr("请在“高级设置”里重新选择设备类型。"),
-        "emulator_resolution": tr("在模拟器设置里把分辨率改成 1280×720（横屏、240 DPI），重启模拟器后重试。"),
+        "emulator_resolution": tr("在模拟器设置里把分辨率改成 {width}×{height}（横屏、{dpi} DPI），重启模拟器后重试。"),
         "emulator_input_unsupported": tr("这台模拟器的 Android 版本低于 14，不能直接使用模拟器画面。"
                                          "请在“高级设置”里把设备类型改回“自动判断”。"),
         "game_not_installed": tr("在设备上安装国服《崩坏：星穹铁道》，并先手动登录一次账号。"),
@@ -292,7 +295,12 @@ def error_guide(code, state=None):
         "ui_profile": tr("请在本页把设备后端重新选择为“Android 设备（ADB）”。"),
         "tap_duration": tr("请在“高级设置”里把点按时长改为 1 到 10000 毫秒之间的整数。"),
     }
-    return guides.get(code) or tr("请按提示处理后重试。仍然失败时，把日志页的内容发给开发者。")
+    guide = guides.get(code)
+    if guide is None:
+        return tr("请按提示处理后重试。仍然失败时，把日志页的内容发给开发者。")
+    if code == "emulator_resolution" and resolution is not None:
+        return guide.format(width=resolution[0], height=resolution[1], dpi=resolution[2])
+    return guide
 
 
 # ---------- 环境检查 ----------
@@ -330,14 +338,18 @@ def _check_injection(environment):
 
 def _check_resolution(environment, config):
     width, height = environment.display_size
-    if sorted((width, height)) == sorted(RESOLUTION):
-        return CheckResult("resolution", PASS, tr("模拟器分辨率为 1280×720"))
+    (want_width, want_height), dpi = get_adb_display(config)
+    if sorted((width, height)) == sorted((want_width, want_height)):
+        return CheckResult("resolution", PASS, tr("模拟器分辨率为 {width}×{height}").format(
+            width=width, height=height))
     detail = tr("模拟器当前分辨率为 {width}×{height}").format(width=width, height=height)
     if environment.sdk >= 34 or config.adb_device_type == "emulator":
-        return CheckResult("resolution", FAIL, detail, error_guide("emulator_resolution"))
+        return CheckResult("resolution", FAIL, detail, error_guide(
+            "emulator_resolution", resolution=(want_width, want_height, dpi)))
     return CheckResult("resolution", WARN, detail, tr(
         "这台模拟器会改用独立的虚拟屏运行，当前分辨率不影响使用。"
-        "想直接使用模拟器画面时，再把分辨率改成 1280×720 横屏。"))
+        "想直接使用模拟器画面时，再把分辨率改成 {width}×{height} 横屏。").format(
+        width=want_width, height=want_height))
 
 
 def _selected_device(devices, serial):
@@ -431,8 +443,9 @@ def run_environment_checks(report, config=None, controller_factory=None):
             if display_id == 0:
                 done("display", PASS, tr("直接使用模拟器画面（display 0），不需要虚拟屏"))
             else:
-                done("display", PASS, tr("已建立 1280×720 虚拟屏（display {display}），检查结束后释放").format(
-                    display=display_id))
+                width, height = controller.get_resolution()
+                done("display", PASS, tr("已建立 {width}×{height} 虚拟屏（display {display}），检查结束后释放").format(
+                    width=width, height=height, display=display_id))
     finally:
         try:
             controller.close()

@@ -7311,7 +7311,7 @@ msgid "请在“高级设置”里重新选择设备类型。"
 msgstr ""
 
 #: app/tools/adb_service.py:158
-msgid "在模拟器设置里把分辨率改成 1280×720（横屏、240 DPI），重启模拟器后重试。"
+msgid "在模拟器设置里把分辨率改成 {width}×{height}（横屏、{dpi} DPI），重启模拟器后重试。"
 msgstr ""
 
 #: app/tools/adb_service.py:159
@@ -7454,7 +7454,7 @@ msgid "在开发者选项里打开“USB 调试（安全设置）”“禁止权
 msgstr ""
 
 #: app/tools/adb_service.py:245
-msgid "模拟器分辨率为 1280×720"
+msgid "模拟器分辨率为 {width}×{height}"
 msgstr ""
 
 #: app/tools/adb_service.py:246
@@ -7462,7 +7462,7 @@ msgid "模拟器当前分辨率为 {width}×{height}"
 msgstr ""
 
 #: app/tools/adb_service.py:249
-msgid "这台模拟器会改用独立的虚拟屏运行，当前分辨率不影响使用。想直接使用模拟器画面时，再把分辨率改成 1280×720 横屏。"
+msgid "这台模拟器会改用独立的虚拟屏运行，当前分辨率不影响使用。想直接使用模拟器画面时，再把分辨率改成 {width}×{height} 横屏。"
 msgstr ""
 
 #: app/tools/adb_service.py:276
@@ -7510,7 +7510,7 @@ msgid "直接使用模拟器画面（display 0），不需要虚拟屏"
 msgstr ""
 
 #: app/tools/adb_service.py:345
-msgid "已建立 1280×720 虚拟屏（display {display}），检查结束后释放"
+msgid "已建立 {width}×{height} 虚拟屏（display {display}），检查结束后释放"
 msgstr ""
 
 #: tasks/touch/daily.py:220
@@ -8013,4 +8013,22 @@ msgstr ""
 
 #: app/tools/desktop_twin_password_dialog.py:114
 msgid "分身凭据已在其他位置更改，请核对后再操作。"
+msgstr ""
+
+#: module/game/adb.py
+msgid ""
+"模拟器 display 0 当前为 {width}×{height}。请在模拟器设置中选择 {want_width}×{want_height} "
+"横屏后重试"
+msgstr ""
+
+#: app/setting_interface.py
+msgid "正在加载设置…"
+msgstr ""
+
+#: app/card/adb_setting_cards.py
+msgid "虚拟屏分辨率"
+msgstr ""
+
+#: app/card/adb_setting_cards.py
+msgid "1080p 的画面与电脑版完全一致，货币战争等复杂流程需要它；720p 取帧更快。修改后在下次启动任务时生效"
 msgstr ""

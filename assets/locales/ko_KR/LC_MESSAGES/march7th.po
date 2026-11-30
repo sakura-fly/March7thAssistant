@@ -7598,8 +7598,10 @@ msgid "请在“高级设置”里重新选择设备类型。"
 msgstr "'고급 설정'에서 기기 유형을 다시 선택하세요."
 
 #: app/tools/adb_service.py:158
-msgid "在模拟器设置里把分辨率改成 1280×720（横屏、240 DPI），重启模拟器后重试。"
-msgstr "에뮬레이터 설정에서 해상도를 1280×720(가로, 240 DPI)으로 바꾸고 에뮬레이터를 재시작한 뒤 다시 시도하세요."
+msgid "在模拟器设置里把分辨率改成 {width}×{height}（横屏、{dpi} DPI），重启模拟器后重试。"
+msgstr ""
+"에뮬레이터 설정에서 해상도를 {width}×{height}(가로, {dpi} DPI)으로 바꾸고 에뮬레이터를 재시작한 뒤 다시 "
+"시도하세요."
 
 #: app/tools/adb_service.py:159
 msgid "这台模拟器的 Android 版本低于 14，不能直接使用模拟器画面。请在“高级设置”里把设备类型改回“自动判断”。"
@@ -7761,18 +7763,18 @@ msgstr ""
 "꽂으세요."
 
 #: app/tools/adb_service.py:245
-msgid "模拟器分辨率为 1280×720"
-msgstr "에뮬레이터 해상도는 1280×720입니다"
+msgid "模拟器分辨率为 {width}×{height}"
+msgstr "에뮬레이터 해상도는 {width}×{height}입니다"
 
 #: app/tools/adb_service.py:246
 msgid "模拟器当前分辨率为 {width}×{height}"
 msgstr "에뮬레이터의 현재 해상도는 {width}×{height}입니다"
 
 #: app/tools/adb_service.py:249
-msgid "这台模拟器会改用独立的虚拟屏运行，当前分辨率不影响使用。想直接使用模拟器画面时，再把分辨率改成 1280×720 横屏。"
+msgid "这台模拟器会改用独立的虚拟屏运行，当前分辨率不影响使用。想直接使用模拟器画面时，再把分辨率改成 {width}×{height} 横屏。"
 msgstr ""
 "이 에뮬레이터는 별도의 가상 디스플레이에서 실행되므로 현재 해상도는 영향을 주지 않습니다. 에뮬레이터 화면을 직접 쓰고 싶을 때만 "
-"해상도를 1280×720 가로로 바꾸세요."
+"해상도를 {width}×{height} 가로로 바꾸세요."
 
 #: app/tools/adb_service.py:276
 msgid "前面的检查没有通过，这一项还没检查"
@@ -7819,8 +7821,8 @@ msgid "直接使用模拟器画面（display 0），不需要虚拟屏"
 msgstr "에뮬레이터 화면(display 0)을 직접 사용합니다. 가상 디스플레이는 필요 없습니다"
 
 #: app/tools/adb_service.py:345
-msgid "已建立 1280×720 虚拟屏（display {display}），检查结束后释放"
-msgstr "1280×720 가상 디스플레이를 만들었습니다(display {display}). 점검이 끝나면 해제합니다"
+msgid "已建立 {width}×{height} 虚拟屏（display {display}），检查结束后释放"
+msgstr "{width}×{height} 가상 디스플레이를 만들었습니다(display {display}). 점검이 끝나면 해제합니다"
 
 #: tasks/touch/daily.py:220
 msgid "每日实训活跃度 {activity}/{maximum}"
@@ -8347,3 +8349,21 @@ msgstr "지금은 데스크톱 분신 비밀번호를 변경할 수 없습니다
 #: app/tools/desktop_twin_password_dialog.py:114
 msgid "分身凭据已在其他位置更改，请核对后再操作。"
 msgstr "저장된 자격 증명이 다른 곳에서 변경되었습니다. 계정을 확인한 후 계속하세요."
+
+msgid ""
+"模拟器 display 0 当前为 {width}×{height}。请在模拟器设置中选择 {want_width}×{want_height} "
+"横屏后重试"
+msgstr ""
+"에뮬레이터 display 0은 현재 {width}×{height}입니다. 에뮬레이터 설정에서 "
+"{want_width}×{want_height} 가로로 선택한 뒤 다시 시도하세요"
+
+msgid "正在加载设置…"
+msgstr "설정을 불러오는 중…"
+
+msgid "虚拟屏分辨率"
+msgstr "가상 디스플레이 해상도"
+
+msgid "1080p 的画面与电脑版完全一致，货币战争等复杂流程需要它；720p 取帧更快。修改后在下次启动任务时生效"
+msgstr ""
+"1080p는 PC 버전과 화면이 완전히 같아 화폐 전쟁처럼 복잡한 작업에 필요합니다. 720p는 프레임을 더 빠르게 가져옵니다. 변경 "
+"사항은 다음 작업 시작 시 적용됩니다"

@@ -46,8 +46,15 @@ AVAILABLE_TASKS = {
 CLI_ONLY_TASKS = {"adb_check": "ADB 自检"}
 
 TOUCH_ROUTINE_TASKS = frozenset({"main", "routine", "daily", "power", "screen_test", "game"})
+# 货币战争在 ADB 后端直接跑 PC 版流程：任务实现、设置项和界面都和 PC 共用同一套，
+# 触屏侧只补输入通道与入口跳转，不做第二套实现。循环与中途接管同为 CurrencyWars 入口。
+TOUCH_CURRENCY_WARS_TASKS = frozenset({"currencywars", "currencywarsloop", "currencywarstemp"})
 HOST_TASKS = frozenset({"app_update", "notify"})
 UNSUPPORTED_TASK = "当前后端不支持，未执行"
+
+
+def _supports_touch_task(task_id):
+    return task_id in TOUCH_ROUTINE_TASKS or task_id in TOUCH_CURRENCY_WARS_TASKS
 
 
 def task_is_supported(task_id, config=None):
@@ -63,7 +70,7 @@ def task_is_supported(task_id, config=None):
     if task_id in HOST_TASKS:
         return True
     if backend == "adb":
-        return task_id in TOUCH_ROUTINE_TASKS
+        return _supports_touch_task(task_id)
     if get_ui_profile(config).name == "touch_720":
         if backend == "cloud":
             return task_id == "mobileui_update"

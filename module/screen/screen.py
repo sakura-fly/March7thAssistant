@@ -16,7 +16,8 @@ from module.automation import auto
 from module.game.adb_transport import AdbError
 from module.automation.background_input import GameWindowLost, InputInterrupted
 from module.config import cfg
-from module.config.platform import ProfileAssetNotFoundError, TouchProfileInputError, get_control_backend, get_ui_profile
+from module.config.platform import (ProfileAssetNotFoundError, TouchProfileInputError, get_control_backend,
+                                    get_navigation_profile, get_ui_profile)
 from module.localization import tr
 from module.ocr import ocr
 from utils.pause import pause_ctl
@@ -45,7 +46,8 @@ class Screen(metaclass=SingletonMeta):
     @cached_property
     def screen_map(self):
         # 首次使用时才加载界面图，允许未准备触屏素材时导入模块。
-        config_path = self.config_path if self.config_path is not None else get_ui_profile(cfg).screens_path
+        config_path = (self.config_path if self.config_path is not None
+                       else get_navigation_profile(cfg).screens_path)
         return self._load_screens_from_config(config_path)
 
     def _load_screens_from_config(self, config_path):

@@ -24,11 +24,12 @@ from module.config.platform import InvalidGameConnection, TouchProfileInputError
 
 
 _screenshot_retry_timeout = ContextVar("screenshot_retry_timeout", default=60.0)
-_TOUCH_UNSUPPORTED_INPUTS = (
-    "press_key", "press_key_down", "press_key_up", "secretly_press_key", "press_mouse", "mouse_scroll",
-)
+# 触屏形态没有键盘。ADB 后端例外：设备端能注入 BACK、ENTER、ESCAPE、DEL 四个系统键，
+# 货币战争等 PC 流程用 ESC 关闭弹层、返回菜单，因此这两个入口在 ADB 下必须放行。
+_TOUCH_SYSTEM_KEYS = ("press_key", "secretly_press_key")
+_TOUCH_UNSUPPORTED_INPUTS = ("press_key_down", "press_key_up", "press_mouse", "mouse_scroll")
 _INPUT_METHODS = ("mouse_click", "mouse_down", "mouse_up", "mouse_move", "mouse_park", "mouse_drag",
-                  "secretly_write") + _TOUCH_UNSUPPORTED_INPUTS
+                  "secretly_write") + _TOUCH_SYSTEM_KEYS + _TOUCH_UNSUPPORTED_INPUTS
 
 
 def _reject_touch_input(name):
@@ -92,7 +93,10 @@ class Automation(metaclass=SingletonMeta):
         self.input_handler = get_game_controller().get_input_handler()
 
         for name in _INPUT_METHODS:
-            if profile == "touch_720" and name in _TOUCH_UNSUPPORTED_INPUTS:
+            blocked = profile == "touch_720" and (
+                name in _TOUCH_UNSUPPORTED_INPUTS or (name in _TOUCH_SYSTEM_KEYS and backend != "adb")
+            )
+            if blocked:
                 method = _reject_touch_input(name)
             else:
                 method = pause_guard(getattr(self.input_handler, name))
@@ -280,6 +284,23 @@ class Automation(metaclass=SingletonMeta):
         bottom_right = (top_left[0] + int(width / scale_factor), top_left[1] + int(height / scale_factor))
         return top_left, bottom_right
 
+    def _touch_rescale(self, profile, template, scale_range):
+        """ADB 直连 1080p 时先把 720p 的界面素材放大到画面尺寸再匹配。
+
+        实测 1080p 画面里的元素正是 720p 的 1.5 倍；按比例预缩放比逐尺度扫描快一个数量级
+        （币战每轮观察要匹配几十张素材）。仍留 ±5% 小范围兜住渲染误差。
+        720p 画面原本就禁止缩放回退，这里维持不变；PC/云游戏完全不受影响。
+        """
+        adb = get_control_backend(cfg) == "adb"
+        width = self.screenshot.width if self.screenshot is not None else 0
+        if adb and width > 1280:
+            factor = width / 1280
+            scaled = cv2.resize(template, None, fx=factor, fy=factor, interpolation=cv2.INTER_AREA)
+            return scaled, (scale_range if scale_range is not None else (factor * 0.95, factor * 1.05))
+        if profile.name == "touch_720":
+            return template, None
+        return template, scale_range
+
     @pause_guard
     def find_image_element(self, target, threshold, scale_range, relative=False, cacheable=True):
         """
@@ -292,8 +313,6 @@ class Automation(metaclass=SingletonMeta):
         """
         profile = get_ui_profile(cfg)
         target = profile.resolve_image_path(target)
-        if profile.name == "touch_720":
-            scale_range = None
         try:
             if cacheable and target in self.img_cache:
                 mask = self.img_cache[target]['mask']
@@ -305,6 +324,8 @@ class Automation(metaclass=SingletonMeta):
                     raise ValueError(f"读取图片失败：{target}")
                 if cacheable:
                     self.img_cache[target] = {'mask': mask, 'template': template}
+            if mask is None:
+                template, scale_range = self._touch_rescale(profile, template, scale_range)
             screenshot = cv2.cvtColor(np.array(self.screenshot), cv2.COLOR_BGR2RGB)  # 将截图转换为RGB
             if mask is not None:
                 matchVal, matchLoc = ImageUtils.scale_and_match_template(screenshot, template, threshold, scale_range, mask)  # 执行缩放并匹配模板
@@ -382,12 +403,11 @@ class Automation(metaclass=SingletonMeta):
     def find_image_with_multiple_targets(self, target, threshold, scale_range, relative=False, mask_top_right_ratio=None):
         profile = get_ui_profile(cfg)
         target = profile.resolve_image_path(target)
-        if profile.name == "touch_720":
-            scale_range = None
         try:
             template = ImageUtils.read_image(target, cv2.IMREAD_GRAYSCALE)
             if template is None:
                 raise ValueError(f"读取图片失败：{target}")
+            template, scale_range = self._touch_rescale(profile, template, scale_range)
             screenshot = cv2.cvtColor(np.array(self.screenshot), cv2.COLOR_BGR2GRAY)
             matches = ImageUtils.scale_and_match_template_with_multiple_targets(
                 screenshot, template, threshold, scale_range, mask_top_right_ratio=mask_top_right_ratio

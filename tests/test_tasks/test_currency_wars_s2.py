@@ -221,6 +221,45 @@ def test_field_occupancy_distinguishes_dance_links_from_employee_cards(y):
     assert Frame(image, ()).slot_occupied((x, y))
 
 
+def test_mobile_light_card_is_not_mistaken_for_an_empty_slot(monkeypatch):
+    """复现 2026-11-25 难度 32 的 2-7：白发浅色卡三通道 std=27.4/33/41.3，
+    旧判据 max>=45 把它当空槽，7 人只读出 6 人，反复报「棋盘卡位与部署人数冲突」。"""
+    monkeypatch.setattr(ui, "LAYOUT_X_RATIO", 1.2)
+    frame = Frame(CANVAS, ())
+    lo = np.array([100 - 27.4, 100 - 33, 100 - 41.3])
+    hi = np.array([100 + 27.4, 100 + 33, 100 + 41.3])
+    light_card = np.tile(np.stack((lo, hi)), (8, 8, 1))
+    monkeypatch.setattr(frame, "slot_mark", lambda point: light_card)
+    assert frame.slot_occupied((1030, ui.BACK_Y))
+
+    # 真空调比空槽的对比度只有个位数，放宽阈值后仍须判空。
+    empty = np.full((16, 16, 3), 4.0)
+    monkeypatch.setattr(frame, "slot_mark", lambda point: empty)
+    assert not frame.slot_occupied((1030, ui.BACK_Y))
+
+
+def test_mobile_selected_empty_slot_is_not_counted_as_a_character(monkeypatch):
+    """复现 2026-11-26 难度 32 的 1-6~1-9：被选中的空卡位有淡紫纹理，
+    min/max≈29/42 与浅色真卡几乎相同，但拉普拉斯方差只有≈239（真卡≈684），
+    不能只按对比度判有卡，否则 6/6 会读成 7 人、反向触发卡位冲突。"""
+    monkeypatch.setattr(ui, "LAYOUT_X_RATIO", 1.2)
+    frame = Frame(CANVAS, ())
+    x = np.linspace(90, 130, 60, dtype=np.float32)
+    gradient = np.tile(x, (60, 1))
+    highlighted = np.dstack((gradient * 0.9, gradient, gradient * 1.05))
+    monkeypatch.setattr(frame, "slot_mark", lambda point: highlighted)
+    assert not frame.slot_occupied((1030, ui.BACK_Y))
+
+    # 同样中等对比度但带肖像纹理的浅色卡仍须判有卡（通道 std≈27/33/41，纹理方差远高于空槽）。
+    rng = np.random.default_rng(42)
+    noise = rng.normal(0, 12, (60, 60))
+    textured = np.dstack((gradient + noise * 1.5, gradient + noise, gradient + noise * 0.5))
+    texture_std = textured.std(axis=(0, 1))
+    textured = textured * (41.3 / texture_std.max())
+    monkeypatch.setattr(frame, "slot_mark", lambda point: textured)
+    assert frame.slot_occupied((1030, ui.BACK_Y))
+
+
 def test_reward_orb_search_excludes_round_edges_in_the_consumable_bar():
     image = CANVAS.copy()
     draw = ImageDraw.Draw(image)
@@ -4679,6 +4718,27 @@ def test_dreamscape_dance_confirms_two_actual_selections_before_returning(monkey
     assert state.clicks == [(Page.DANCE, p) for p in ((1165, 357), (928, 357), (1487, 576))]
 
 
+def test_dreamscape_dance_mobile_regions_recognize_low_cards(monkeypatch):
+    """复现 2026-11-25 难度 32 第 1 局 1-3：手机端共舞弹窗整体下移 40~80px。
+    PC 区域认不出详情、姓名和提示语，候选卡为空导致选卡 0 次派发、10 秒超时。"""
+    monkeypatch.setattr(ui, "LAYOUT_X_RATIO", 1.2)
+    labels_ = labels(
+        ("备战阶段", 287, 70), ("1-3", 287, 106), ("梦境交织", 1068, 72),
+        ("选择2个角色进行共舞，为其增加战斗内连携效果", 1050, 142),
+        ("大丽花", 927, 422), ("花火", 1174, 421),
+        ("详情", 936, 488), ("详情", 1184, 487),
+        ("请选择2名共舞的角色", 1514, 624), ("确认选择", 1515, 692),
+    )
+    frame = Frame(CANVAS, labels_)
+    assert frame.page == Page.DANCE
+    assert frame.dance_needs_pair
+    assert [(label.text, x) for label, x in frame.dance_cards] == [("大丽花", 936), ("花火", 1184)]
+    assert frame.employee_event_confirm() is None  # 两人未选中，按钮仍是灰的
+    # 选中后提示语消失，确认按钮才会被接受。
+    picked = Frame(CANVAS, tuple(label for label in labels_ if label.text != "请选择2名共舞的角色"))
+    assert not picked.dance_needs_pair
+
+
 def test_dreamscape_dance_pairs_anaxa_with_sparkle_first(monkeypatch, world):
     """攻略：梦境交织指定那刻夏与花火共舞，先于阵容一般顺序里排在前面的白露。"""
     common = labels(("备战阶段", 287, 70), ("1-2", 287, 106), ("梦境交织", 1044, 77),
@@ -7033,6 +7093,29 @@ def test_overflow_does_not_count_a_red_locked_slot_as_a_character():
     assert not f.slot_occupied((1173, 667))
 
 
+def test_halo_candidate_exhausted_by_cancels_restarts_instead_of_stalling(monkeypatch, world):
+    """复现 2026-11-26 难度 32 的 2-7：光环选项高亮读不出，连续 5 次点「替换已有光环」→取消，
+    每次取消都把目标加入 halo_excluded，最后前台角色被全部排除，报「没有可确认的前台角色」卡死。
+    一个候选都不剩时应清空排除名单重新选，而不是让整局停下。"""
+    core_slot = slot("front", 0, CORE)
+    sparkle_slot = slot("front", 1, SPARKLE)
+    team = board(core_slot, sparkle_slot, *(slot("front", index) for index in (2, 3)),
+                 *(slot("back", index) for index in range(4)),
+                 *(slot("bench", index) for index in range(9)),
+                 lineup=policy.LINEUPS[policy.HIGH_ANAXA], stage="2-7", used=6, capacity=6, level=6,
+                 exp=(14, 40), gold=79, hp=38)
+    before = Frame(CANVAS, labels(("选择主角", 1650, 723)))
+    before.stage, before.capacity = "2-7", (6, 6)
+    before.assigned_halo = lambda point: False
+    before.slot_occupied = lambda point: True
+    world.war.halo_excluded = {CORE.name, SPARKLE.name}
+    world.war.halo_candidate = None
+    advanced = page(Page.HALO, stage="2-7")
+    monkeypatch.setattr(world.war, "_click_to", lambda *a, **kw: advanced)
+    assert world.war._enter_halo(before, team) is advanced
+    assert not world.war.halo_excluded
+
+
 @pytest.mark.parametrize("known_name", (True, False))
 def test_replacement_prompt_preserves_first_halo(monkeypatch, world, known_name):
     dialog = Frame(CANVAS, labels(("是否替换该角色原有光环？", 960, 506), ("取消", 763, 672),
@@ -8351,6 +8434,64 @@ def settle_deployment(current):
     raise AssertionError("部署没有收敛")
 
 
+def test_one_star_anaxa_on_front_removes_second_front_output():
+    """那刻夏一星站前台时，第二个前台输出就算与核心争位，被挪到后台，给那刻夏留出叠军功的位置。"""
+    core = replace(CORE, stars=1)
+    damage = policy.Unit("过渡输出", True, True, 1, output=True)
+    front = (slot("front", 0, core), slot("front", 1, damage), slot("front", 2), slot("front", 3))
+    back = tuple(slot("back", index) for index in range(4))
+    before = board(*front, *back, used=2, capacity=4, level=4,
+                   lineup=policy.LINEUPS[policy.HIGH_ANAXA])
+    moves = policy.deployment(before)
+    assert moves and moves[0][0].unit == damage and moves[0][1].zone == "back"
+    after = settle_deployment(before)
+    assert after.front_output_count == 1 and damage.name in [s.unit.name for s in after.field if s.unit]
+
+
+@pytest.mark.parametrize("core_zone", ("bench", "back"))
+def test_core_takes_the_front_lead_seat_when_it_enters_the_field(core_zone):
+    """那刻夏必须站前台首位才叠得快。核心从备战席或后台上场时，即使首位被外来输出占了也要换上去。"""
+    damage = policy.Unit("镜流", True, True, 3, output=True)
+    front = (slot("front", 0, damage), slot("front", 1, SPARKLE), slot("front", 2), slot("front", 3))
+    back = tuple(slot("back", index) for index in range(4))
+    bench = tuple(slot("bench", index) for index in range(4))
+    if core_zone == "bench":
+        bench = (slot("bench", 0, CORE), *bench[1:])
+    else:
+        back = (slot("back", 0, CORE), *back[1:])
+    before = board(*front, *back, *bench, used=3, capacity=5, level=5,
+                   lineup=policy.LINEUPS[policy.HIGH_ANAXA])
+    after = settle_deployment(before)
+    lead = next(s for s in after.slots if s.zone == "front" and s.index == 0)
+    assert lead.unit and lead.unit.name == CORE.name
+
+
+def test_front_keeps_taking_one_output_before_core_arrives():
+    """核心还没上场时前台仍可补唯一输出，避免限制误伤到前期完全没有伤害的局面。"""
+    damage = policy.Unit("过渡输出", True, True, 1, output=True)
+    front = (slot("front", 0), slot("front", 1, SPARKLE), slot("front", 2), slot("front", 3))
+    back = tuple(slot("back", index) for index in range(4))
+    bench = (slot("bench", 0, damage), slot("bench", 1))
+    before = board(*front, *back, *bench, used=2, capacity=3, level=3,
+                   lineup=policy.LINEUPS[policy.HIGH_ANAXA])
+    assert (bench[0], front[0]) in policy.deployment(before)
+
+
+def test_one_star_anaxa_on_front_does_not_add_output_from_bench_to_front():
+    """一星那刻夏在前台时，备战席的输出可以补后台，但不会再被填到前台争位。"""
+    core = replace(CORE, stars=1)
+    front = (slot("front", 0, core), slot("front", 1, SPARKLE), slot("front", 2), slot("front", 3))
+    back = tuple(slot("back", index) for index in range(4))
+    damage = policy.Unit("过渡输出", True, True, 1, output=True)
+    bench = (slot("bench", 0, damage), slot("bench", 1))
+    before = board(*front, *back, *bench, used=3, capacity=4, level=4,
+                   lineup=policy.LINEUPS[policy.HIGH_ANAXA])
+    moves = policy.deployment(before)
+    assert not any(target.zone == "front" and source.unit == damage for source, target in moves)
+    after = settle_deployment(before)
+    assert after.front_output_count == 1
+
+
 def zone_names(current, zone):
     return [s.unit.name for s in sorted(current.slots, key=lambda s: s.index) if s.zone == zone and s.unit]
 
@@ -8463,9 +8604,10 @@ def test_anaxa_counts_a_one_star_core_as_settled_from_the_second_plane():
     assert policy.should_refresh(early, 2, 0, experience_price=4)
 
 
-@pytest.mark.parametrize(("core", "hp", "limit"), ((None, 75, 2), (replace(CORE, stars=1), 75, 6), (None, 40, 6)))
-def test_anaxa_refreshes_at_most_twice_per_node_while_the_core_is_missing(core, hp, limit):
-    """一张那刻夏都没有时搜牌命中率低，每节点最多刷两次，省下的钱先升人口；已有那刻夏或小队扛不住时照常找。"""
+@pytest.mark.parametrize(("core", "hp", "limit"), ((None, 75, 6), (replace(CORE, stars=1), 75, 6), (None, 40, 6)))
+def test_anaxa_refreshes_enough_to_find_the_core_when_it_is_missing(core, hp, limit):
+    """没有那刻夏就打不出连击，优先保证抽到它：给足刷新预算，不因省金币升人口而压到两次。
+    已有那刻夏或小队扛不住时也照常找。"""
     b = board(slot("front", 0, FILLER), slot("back", 0, CER), slot("back", 1, SUNDAY), slot("back", 2, BAILU),
               slot("bench", 0, core), slot("bench", 1), slot("bench", 2), lineup=policy.LINEUPS[policy.HIGH_ANAXA],
               stage="1-5", used=4, capacity=4, level=4, exp=(0, 16), gold=30, hp=hp)
@@ -8567,6 +8709,27 @@ def test_shop_no_longer_buys_off_roster_healers_just_for_healing():
 
     open_rear = replace(full, used=4, slots=(*five[:4], slot("back", 2), *bench))
     assert policy.shop_purchase(open_rear, healers, experience_price=4) == healers[0]
+
+
+def test_shop_buys_only_the_core_while_it_is_missing():
+    """复现 2026-11-26 难度 32：整局连买 7 张刻律德菈、花火、星期日占满金币和备战位，
+    核心直到 1-9 才抽到。核心一张都没有时商店只买核心（前台无输出时留一个过渡输出），
+    其余辅助一律暂缓，把金币和备战位留给刷新。"""
+    filler = policy.Unit("过渡输出", True, True, 1, output=True)
+    front = (slot("front", 0, filler), slot("front", 1, SPARKLE), slot("front", 2), slot("front", 3))
+    back = (slot("back", 0, CER), *(slot("back", index) for index in range(1, 4)))
+    bench = tuple(slot("bench", index) for index in range(4))
+    before = board(*front, *back, *bench, lineup=policy.LINEUPS[policy.HIGH_ANAXA],
+                   stage="1-3", used=3, capacity=4, level=4, exp=(2, 6), gold=15)
+    offers = (
+        policy.Offer("那刻夏", 1, (470, 194), 0, front=True),
+        policy.Offer("刻律德菈", 1, (740, 194), 1, back=True),
+        policy.Offer("星期日", 2, (1000, 194), 2, front=True, back=True),
+        policy.Offer("知更鸟", 2, (1250, 194), 3, front=True),
+    )
+    skipped = {}
+    assert policy.shop_purchase(before, offers, experience_price=4, skipped=skipped) == offers[0]
+    assert all(skipped[offer] == "优先抽核心，暂缓其他角色" for offer in offers[1:])
 
 
 def test_two_sustain_cards_do_not_keep_swapping_places():
@@ -11004,6 +11167,29 @@ def test_spare_inventory_column_is_read_with_the_same_item_frames():
     crowded = board_with(((1766, 248), (1766, 325)))
     assert crowded.inventory_items() == main
     assert crowded.spare_inventory_items() == ((1766, 248), (1766, 325))
+
+
+def test_mobile_inventory_uses_the_shifted_icon_grid(monkeypatch):
+    """复现 2026-11-26 难度 32：手机端装备栏左移、行距变大，PC 的 1844 主列落在空白区，
+    equipment_name 却能在 1516/1596 两列、284~668 的网格上连续 7 帧稳定命中。
+    手机端按图标匹配读这个网格，PC 仍走原来贯穿整格的水平边缘判据。"""
+    monkeypatch.setattr(ui, "LAYOUT_X_RATIO", 1.2)
+    frame = Frame(CANVAS, ())
+    hits = {(1516, 284), (1516, 380), (1596, 476)}
+    # 命中格涂成纯红，equipment_name 用红色占比判定，避免依赖真实图标准确度。
+    image = Image.new("RGB", (1920, 1080), (35, 30, 74))
+    draw = ImageDraw.Draw(image)
+    for x, y in ((1516, 284), (1516, 380), (1596, 476)):
+        draw.rectangle((x - 16, y - 16, x + 16, y + 16), fill=(255, 0, 0))
+    monkeypatch.setattr(type(frame), "pixels", property(lambda self: np.asarray(image)))
+
+    def fake_name(mark):
+        red = (mark[..., 0].astype(int) - mark[..., 1].astype(int) > 120).mean()
+        return "装备" if red > 0.3 else None
+
+    monkeypatch.setattr(ui, "equipment_name", fake_name)
+    assert frame.inventory_items() == ((1516, 284), (1516, 380))
+    assert frame.spare_inventory_items() == ((1596, 476),)
 
 
 def test_shop_reads_a_price_whose_coin_icon_is_read_as_a_question_mark():

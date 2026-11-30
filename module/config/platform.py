@@ -51,7 +51,42 @@ _UI_PROFILES = {
     "pc_1080": UIProfile("pc_1080", (1920, 1080), Path("assets/config/screens.json"), Path("assets/images")),
     "touch_720": UIProfile("touch_720", (1280, 720), Path("assets/touch_720/screens.json"), Path("assets/touch_720/images")),
 }
+# ADB 虚拟屏预设：两种预设的 dp 尺寸都是 853×480，游戏 UI 不会按 dp 重排，
+# 区别只在像素密度——1080p 用 PC 素材、PC 坐标和 PC 字号的 OCR。
+_ADB_DISPLAYS = {
+    "720p": ((1280, 720), 240),
+    "1080p": ((1920, 1080), 360),
+}
+DEFAULT_ADB_RESOLUTION = "720p"
 _pinned_connection = None
+
+
+def get_adb_resolution(config=None) -> str:
+    """虚拟屏分辨率预设。
+
+    旧配置没有这一项、或取到非字符串（测试桩、手工改坏的 YAML）时按 720p 处理，
+    避免升级后整个 ADB 后端直接不可用。
+    """
+    config = cfg if config is None else config
+    value = getattr(config, "adb_resolution", None)
+    return value if isinstance(value, str) and value in _ADB_DISPLAYS else DEFAULT_ADB_RESOLUTION
+
+
+def get_navigation_profile(config=None) -> "UIProfile":
+    """界面跳转用哪套 screens.json。
+
+    ADB 后端没有键盘：PC 版导航靠 esc/m/f3 等热键，手机端只会弹出「退出游戏」。
+    因此 ADB 一律使用触屏版的点击式导航，与画面分辨率无关。
+    """
+    config = cfg if config is None else config
+    if get_control_backend(config) == "adb":
+        return _UI_PROFILES["touch_720"]
+    return get_ui_profile(config)
+
+
+def get_adb_display(config=None):
+    """ADB 后端实际使用的画面尺寸与 dpi。"""
+    return _ADB_DISPLAYS[get_adb_resolution(config)]
 
 
 def read_game_connection_config(config):
@@ -102,8 +137,10 @@ def get_ui_profile(config=None) -> UIProfile:
         return _pinned_connection[2]
     name = getattr(config, "ui_profile", None)
     backend = getattr(config, "control_backend", None)
-    if backend == "adb" and name in (None, "pc_1080"):
-        return _UI_PROFILES["touch_720"]
+    if backend == "adb":
+        # ADB 后端用哪套素材与坐标，由虚拟屏分辨率决定，配置里的 ui_profile 不再生效。
+        # 1080p 直接复用 PC 的界面素材、坐标与字号，货币战争等复杂流程才读得准。
+        return _UI_PROFILES["pc_1080" if get_adb_resolution(config) == "1080p" else "touch_720"]
     if backend is None and name == "touch_720" and getattr(config, "cloud_game_enable", False):
         # GUI 沿用旧开关切换云游戏，配置中的触屏形态留给切回本地时使用。
         return _UI_PROFILES["pc_1080"]

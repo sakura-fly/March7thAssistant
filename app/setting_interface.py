@@ -3391,10 +3391,14 @@ class SettingInterface(ScrollArea):
             for card in cards:
                 card.setVisible(mode == backend and (mode != "local" or sys.platform == "win32"))
         self.adbStatusCard.refresh()
-        touch = display_connection(cfg).ui_profile == "touch_720"
-        for key in ("CurrencywarsInterface", "UniverseInterface", "FightInterface", "ImmortalGameInterface", "AccountsInterface"):
+        connection = display_connection(cfg)
+        touch = connection.ui_profile == "touch_720"
+        for key in ("UniverseInterface", "FightInterface", "ImmortalGameInterface", "AccountsInterface"):
             if key in self.pivot.items:
                 self.pivot.items[key].setVisible(not touch)
+        # ADB 后端直接跑 PC 版货币战争流程，设置项与 PC 共用同一套卡片，因此保留入口。
+        if "CurrencywarsInterface" in self.pivot.items:
+            self.pivot.items["CurrencywarsInterface"].setVisible(not touch or connection.control_backend == "adb")
         for card in (self.activityEnableCard, self.assetEnableCard, self.buildTargetEnableCard,
                      self.weeklyRelicCleanupEnableCard, self.dailyMemoryOneEnableCard, self.dailyMemoryOneTeamCard,
                      self.redemptionEnableCard, self.achievementEnableCard):

@@ -7537,8 +7537,8 @@ msgid "请在“高级设置”里重新选择设备类型。"
 msgstr "請在“高階設定”裡重新選擇裝置型別。"
 
 #: app/tools/adb_service.py:158
-msgid "在模拟器设置里把分辨率改成 1280×720（横屏、240 DPI），重启模拟器后重试。"
-msgstr "在模擬器設定裡把解析度改成 1280×720（橫屏、240 DPI），重啟模擬器後重試。"
+msgid "在模拟器设置里把分辨率改成 {width}×{height}（横屏、{dpi} DPI），重启模拟器后重试。"
+msgstr "在模擬器設定裡把解析度改成 {width}×{height}（橫屏、{dpi} DPI），重啟模擬器後重試。"
 
 #: app/tools/adb_service.py:159
 msgid "这台模拟器的 Android 版本低于 14，不能直接使用模拟器画面。请在“高级设置”里把设备类型改回“自动判断”。"
@@ -7683,16 +7683,16 @@ msgid "在开发者选项里打开“USB 调试（安全设置）”“禁止权
 msgstr "在開發者選項裡開啟“USB 除錯（安全設定）”“禁止許可權監控”或名稱相近的開關，然後重新插拔資料線。"
 
 #: app/tools/adb_service.py:245
-msgid "模拟器分辨率为 1280×720"
-msgstr "模擬器解析度為 1280×720"
+msgid "模拟器分辨率为 {width}×{height}"
+msgstr "模擬器解析度為 {width}×{height}"
 
 #: app/tools/adb_service.py:246
 msgid "模拟器当前分辨率为 {width}×{height}"
 msgstr "模擬器當前解析度為 {width}×{height}"
 
 #: app/tools/adb_service.py:249
-msgid "这台模拟器会改用独立的虚拟屏运行，当前分辨率不影响使用。想直接使用模拟器画面时，再把分辨率改成 1280×720 横屏。"
-msgstr "這臺模擬器會改用獨立的虛擬屏執行，當前解析度不影響使用。想直接使用模擬器畫面時，再把解析度改成 1280×720 橫屏。"
+msgid "这台模拟器会改用独立的虚拟屏运行，当前分辨率不影响使用。想直接使用模拟器画面时，再把分辨率改成 {width}×{height} 横屏。"
+msgstr "這臺模擬器會改用獨立的虛擬屏執行，當前解析度不影響使用。想直接使用模擬器畫面時，再把解析度改成 {width}×{height} 橫屏。"
 
 #: app/tools/adb_service.py:276
 msgid "前面的检查没有通过，这一项还没检查"
@@ -7739,8 +7739,8 @@ msgid "直接使用模拟器画面（display 0），不需要虚拟屏"
 msgstr "直接使用模擬器畫面（display 0），不需要虛擬屏"
 
 #: app/tools/adb_service.py:345
-msgid "已建立 1280×720 虚拟屏（display {display}），检查结束后释放"
-msgstr "已建立 1280×720 虛擬屏（display {display}），檢查結束後釋放"
+msgid "已建立 {width}×{height} 虚拟屏（display {display}），检查结束后释放"
+msgstr "已建立 {width}×{height} 虛擬屏（display {display}），檢查結束後釋放"
 
 #: tasks/touch/daily.py:220
 msgid "每日实训活跃度 {activity}/{maximum}"
@@ -8265,3 +8265,19 @@ msgstr "暫時無法變更分身密碼，請稍後再試。"
 #: app/tools/desktop_twin_password_dialog.py:114
 msgid "分身凭据已在其他位置更改，请核对后再操作。"
 msgstr "分身認證資料已在其他地方變更，請確認後再操作。"
+
+msgid ""
+"模拟器 display 0 当前为 {width}×{height}。请在模拟器设置中选择 {want_width}×{want_height} "
+"横屏后重试"
+msgstr ""
+"模擬器 display 0 目前為 {width}×{height}。請在模擬器設定中選擇 {want_width}×{want_height} "
+"橫屏後重試"
+
+msgid "正在加载设置…"
+msgstr "正在載入設定…"
+
+msgid "虚拟屏分辨率"
+msgstr "虛擬屏解析度"
+
+msgid "1080p 的画面与电脑版完全一致，货币战争等复杂流程需要它；720p 取帧更快。修改后在下次启动任务时生效"
+msgstr "1080p 的畫面與電腦版完全一致，貨幣戰爭等複雜流程需要它；720p 取幀更快。修改後在下次啟動任務時生效"

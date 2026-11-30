@@ -7858,10 +7858,10 @@ msgid "请在“高级设置”里重新选择设备类型。"
 msgstr "Choose the device type again under \"Advanced settings\"."
 
 #: app/tools/adb_service.py:158
-msgid "在模拟器设置里把分辨率改成 1280×720（横屏、240 DPI），重启模拟器后重试。"
+msgid "在模拟器设置里把分辨率改成 {width}×{height}（横屏、{dpi} DPI），重启模拟器后重试。"
 msgstr ""
-"Set the resolution to 1280×720 (landscape, 240 DPI) in the emulator "
-"settings, restart the emulator, then try again."
+"Set the resolution to {width}×{height} (landscape, {dpi} DPI) in the "
+"emulator settings, restart the emulator, then try again."
 
 #: app/tools/adb_service.py:159
 msgid "这台模拟器的 Android 版本低于 14，不能直接使用模拟器画面。请在“高级设置”里把设备类型改回“自动判断”。"
@@ -8055,19 +8055,19 @@ msgstr ""
 "the cable."
 
 #: app/tools/adb_service.py:245
-msgid "模拟器分辨率为 1280×720"
-msgstr "The emulator resolution is 1280×720"
+msgid "模拟器分辨率为 {width}×{height}"
+msgstr "The emulator resolution is {width}×{height}"
 
 #: app/tools/adb_service.py:246
 msgid "模拟器当前分辨率为 {width}×{height}"
 msgstr "The emulator resolution is currently {width}×{height}"
 
 #: app/tools/adb_service.py:249
-msgid "这台模拟器会改用独立的虚拟屏运行，当前分辨率不影响使用。想直接使用模拟器画面时，再把分辨率改成 1280×720 横屏。"
+msgid "这台模拟器会改用独立的虚拟屏运行，当前分辨率不影响使用。想直接使用模拟器画面时，再把分辨率改成 {width}×{height} 横屏。"
 msgstr ""
 "This emulator will run on a separate virtual display instead, so the current"
-" resolution does not matter. Change it to 1280×720 landscape only if you "
-"want to use the emulator screen directly."
+" resolution does not matter. Change it to {width}×{height} landscape only if"
+" you want to use the emulator screen directly."
 
 #: app/tools/adb_service.py:276
 msgid "前面的检查没有通过，这一项还没检查"
@@ -8119,10 +8119,10 @@ msgstr ""
 "Uses the emulator screen directly (display 0). No virtual display needed."
 
 #: app/tools/adb_service.py:345
-msgid "已建立 1280×720 虚拟屏（display {display}），检查结束后释放"
+msgid "已建立 {width}×{height} 虚拟屏（display {display}），检查结束后释放"
 msgstr ""
-"Created a 1280×720 virtual display (display {display}). It is released when "
-"the check ends."
+"Created a {width}×{height} virtual display (display {display}). It is "
+"released when the check ends."
 
 #: tasks/touch/daily.py:220
 msgid "每日实训活跃度 {activity}/{maximum}"
@@ -8575,8 +8575,8 @@ msgstr "Long Night"
 #: module/game/adb_ready.py:118
 msgid "等待列车补给弹窗关闭并返回主界面超时，请在游戏中检查领取状态"
 msgstr ""
-"Timed out waiting for the Express Supply pop-up to close and the main "
-"screen to return. Check in-game whether you received the reward."
+"Timed out waiting for the Express Supply pop-up to close and the main screen"
+" to return. Check in-game whether you received the reward."
 
 #: app/sub_interfaces/hotkey_interface.py:58
 msgid "自动识别游戏按键"
@@ -8691,4 +8691,25 @@ msgstr "Couldn’t change the Desktop Twin password. Try again shortly."
 
 #: app/tools/desktop_twin_password_dialog.py:114
 msgid "分身凭据已在其他位置更改，请核对后再操作。"
-msgstr "The saved credentials changed elsewhere. Check the account before continuing."
+msgstr ""
+"The saved credentials changed elsewhere. Check the account before "
+"continuing."
+
+msgid ""
+"模拟器 display 0 当前为 {width}×{height}。请在模拟器设置中选择 {want_width}×{want_height} "
+"横屏后重试"
+msgstr ""
+"Emulator display 0 is currently {width}×{height}. Choose "
+"{want_width}×{want_height} landscape in the emulator settings and try again"
+
+msgid "正在加载设置…"
+msgstr "Loading settings…"
+
+msgid "虚拟屏分辨率"
+msgstr "Virtual display resolution"
+
+msgid "1080p 的画面与电脑版完全一致，货币战争等复杂流程需要它；720p 取帧更快。修改后在下次启动任务时生效"
+msgstr ""
+"1080p matches the desktop layout exactly, which complex flows such as "
+"Currency Wars need; 720p captures frames faster. Takes effect the next time "
+"a task starts"

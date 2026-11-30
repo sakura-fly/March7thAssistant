@@ -536,6 +536,9 @@ def run_sub_task(action, task_override=None):
     # 不兼容无窗口模式的任务仅覆盖本次启动方式，不修改用户配置。
     visible_cloud_tasks = {"fight", "universe"}
     success = True
+    if action in ("currencywars", "currencywarsloop", "currencywarstemp"):
+        # 启动游戏前先确认画面形态，避免白起一次游戏才在识别阶段失败。
+        CurrencyWars.ensure_display_ready()
     if action in ("currencywars", "currencywarsloop"):
         game.start(headless=None, screen_ready=CurrencyWars.game_screen_ready, preserve_cloud_session=True)
     elif action not in ("currencywarstemp", "divergenttemp"):

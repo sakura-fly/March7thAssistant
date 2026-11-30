@@ -7604,8 +7604,10 @@ msgid "请在“高级设置”里重新选择设备类型。"
 msgstr "「詳細設定」でデバイスの種類を選び直してください。"
 
 #: app/tools/adb_service.py:158
-msgid "在模拟器设置里把分辨率改成 1280×720（横屏、240 DPI），重启模拟器后重试。"
-msgstr "エミュレーターの設定で解像度を 1280×720（横向き、240 DPI）に変更し、エミュレーターを再起動してから再試行してください。"
+msgid "在模拟器设置里把分辨率改成 {width}×{height}（横屏、{dpi} DPI），重启模拟器后重试。"
+msgstr ""
+"エミュレーターの設定で解像度を {width}×{height}（横向き、{dpi} "
+"DPI）に変更し、エミュレーターを再起動してから再試行してください。"
 
 #: app/tools/adb_service.py:159
 msgid "这台模拟器的 Android 版本低于 14，不能直接使用模拟器画面。请在“高级设置”里把设备类型改回“自动判断”。"
@@ -7761,18 +7763,18 @@ msgstr ""
 "開発者向けオプションで「USB デバッグ（セキュリティ設定）」「権限監視を無効にする」または似た名前のスイッチを有効にし、ケーブルを挿し直してください。"
 
 #: app/tools/adb_service.py:245
-msgid "模拟器分辨率为 1280×720"
-msgstr "エミュレーターの解像度は 1280×720 です"
+msgid "模拟器分辨率为 {width}×{height}"
+msgstr "エミュレーターの解像度は {width}×{height} です"
 
 #: app/tools/adb_service.py:246
 msgid "模拟器当前分辨率为 {width}×{height}"
 msgstr "エミュレーターの現在の解像度は {width}×{height} です"
 
 #: app/tools/adb_service.py:249
-msgid "这台模拟器会改用独立的虚拟屏运行，当前分辨率不影响使用。想直接使用模拟器画面时，再把分辨率改成 1280×720 横屏。"
+msgid "这台模拟器会改用独立的虚拟屏运行，当前分辨率不影响使用。想直接使用模拟器画面时，再把分辨率改成 {width}×{height} 横屏。"
 msgstr ""
 "このエミュレーターは独立した仮想ディスプレイで実行されるため、現在の解像度は影響しません。エミュレーターの画面を直接使いたい場合のみ、解像度を "
-"1280×720 の横向きに変更してください。"
+"{width}×{height} の横向きに変更してください。"
 
 #: app/tools/adb_service.py:276
 msgid "前面的检查没有通过，这一项还没检查"
@@ -7819,8 +7821,8 @@ msgid "直接使用模拟器画面（display 0），不需要虚拟屏"
 msgstr "エミュレーターの画面（display 0）を直接使います。仮想ディスプレイは不要です"
 
 #: app/tools/adb_service.py:345
-msgid "已建立 1280×720 虚拟屏（display {display}），检查结束后释放"
-msgstr "1280×720 の仮想ディスプレイを作成しました（display {display}）。チェック終了後に解放します"
+msgid "已建立 {width}×{height} 虚拟屏（display {display}），检查结束后释放"
+msgstr "{width}×{height} の仮想ディスプレイを作成しました（display {display}）。チェック終了後に解放します"
 
 #: tasks/touch/daily.py:220
 msgid "每日实训活跃度 {activity}/{maximum}"
@@ -8347,3 +8349,21 @@ msgstr "現在、デスクトップ分身のパスワードを変更できませ
 #: app/tools/desktop_twin_password_dialog.py:114
 msgid "分身凭据已在其他位置更改，请核对后再操作。"
 msgstr "分身の資格情報が別の場所で変更されました。アカウントを確認してから操作してください。"
+
+msgid ""
+"模拟器 display 0 当前为 {width}×{height}。请在模拟器设置中选择 {want_width}×{want_height} "
+"横屏后重试"
+msgstr ""
+"エミュレーターの display 0 は現在 {width}×{height} です。エミュレーターの設定で "
+"{want_width}×{want_height} の横向きを選んでから再試行してください"
+
+msgid "正在加载设置…"
+msgstr "設定を読み込み中…"
+
+msgid "虚拟屏分辨率"
+msgstr "仮想ディスプレイの解像度"
+
+msgid "1080p 的画面与电脑版完全一致，货币战争等复杂流程需要它；720p 取帧更快。修改后在下次启动任务时生效"
+msgstr ""
+"1080p は PC 版と同じ画面になり、貨幣戦争のような複雑な処理に必要です。720p "
+"はフレーム取得が速くなります。変更は次回タスク起動時に反映されます"

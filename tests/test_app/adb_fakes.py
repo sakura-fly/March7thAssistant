@@ -125,6 +125,11 @@ class FakeController:
         self.adb._raise("display")
         return self.display_id
 
+    def get_resolution(self):
+        from module.config.platform import get_adb_display
+
+        return get_adb_display(self.config)[0]
+
     def close(self):
         self.closed = True
 

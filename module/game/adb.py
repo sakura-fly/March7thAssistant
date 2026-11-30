@@ -8,7 +8,7 @@ import time
 
 from PIL import Image
 
-from module.config.platform import get_ui_profile
+from module.config.platform import TouchProfileInputError, get_adb_display, get_ui_profile
 from module.game.adb_transport import (
     GAME_PACKAGE, RESOLUTION, Adb, AdbEnvironment, AdbError, AdbService,
     _probe_environment, resolve_adb_path, resolve_adb_service_jar,
@@ -21,6 +21,13 @@ from utils.pause import pause_ctl
 _GAME_ACTIVITY = "com.mihoyo.combosdk.ComboSDKActivity"
 _GAME_COMPONENT = f"{GAME_PACKAGE}/{_GAME_ACTIVITY}"
 _TEMPORARY_INPUT_ERRORS = {"game_not_on_display", "sdk_window_active"}
+# 设备端只开放这四个键；键名沿用游戏内与 pyautogui 的写法，方便 PC 流程直接复用。
+_SYSTEM_KEYS = {
+    "esc": "ESCAPE", "escape": "ESCAPE",
+    "back": "BACK",
+    "enter": "ENTER",
+    "del": "DEL", "delete": "DEL",
+}
 _STARTUP_TASK_MISSING_MS = 1000
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 _MULTI_DISPLAY_WARNING = b"[Warning] Multiple displays were found"
@@ -47,11 +54,11 @@ class AdbRuntimeStatus:
     error_message: str | None
 
 
-def _pixel_crop(crop):
+def _pixel_crop(crop, resolution=RESOLUTION):
     x, y, w, h = crop
     if not (0 <= x < 1 and 0 <= y < 1 and 0 < w <= 1 and 0 < h <= 1):
         raise ValueError("无效的截图裁剪区域")
-    width, height = RESOLUTION
+    width, height = resolution
     left, top = int(x * width), int(y * height)
     right, bottom = min(width, int((x + w) * width)), min(height, int((y + h) * height))
     if right <= left or bottom <= top:
@@ -104,8 +111,7 @@ class AdbGameController(GameControllerBase):
             return tuple(self._events)
 
     def _validated_tap_ms(self):
-        if get_ui_profile(self.cfg).name != "touch_720":
-            raise AdbError("ui_profile", tr("ADB 后端需要设置 ui_profile: touch_720"))
+        # 画面形态由虚拟屏分辨率决定（720p 触屏素材 / 1080p PC 素材），两种都受支持。
         tap_ms = self.cfg.adb_tap_ms
         if tap_ms is not None and (type(tap_ms) is not int or not 1 <= tap_ms <= 10000):
             raise AdbError("tap_duration", tr("adb_tap_ms 必须是 1 到 10000 毫秒之间的整数"))
@@ -239,13 +245,16 @@ class AdbGameController(GameControllerBase):
                 use_display_zero = False
 
             if use_display_zero:
-                if sorted(environment.display_size) != sorted(RESOLUTION):
+                resolution, _ = get_adb_display(self.cfg)
+                if sorted(environment.display_size) != sorted(resolution):
                     raise AdbError("emulator_resolution", tr(
-                        "模拟器 display 0 当前为 {width}×{height}。请在模拟器设置中选择 1280×720 横屏后重试"
-                    ).format(width=environment.display_size[0], height=environment.display_size[1]))
+                        "模拟器 display 0 当前为 {width}×{height}。请在模拟器设置中选择 {want_width}×{want_height} 横屏后重试"
+                    ).format(width=environment.display_size[0], height=environment.display_size[1],
+                             want_width=resolution[0], want_height=resolution[1]))
                 self._display_id = 0
             else:
-                response, _ = self._call("create_display", width=RESOLUTION[0], height=RESOLUTION[1], dpi=240)
+                resolution, dpi = get_adb_display(self.cfg)
+                response, _ = self._call("create_display", width=resolution[0], height=resolution[1], dpi=dpi)
                 self._display_id = response["display_id"]
             return self._display_id
 
@@ -257,6 +266,11 @@ class AdbGameController(GameControllerBase):
             if self._watching:
                 self._poll_events(force=True)
                 return True
+            if display_id != 0:
+                # 上一轮会话异常结束时，游戏进程可能还留在已释放的虚拟屏上。
+                # 它占着 Asb 缓存文件，直接 launch 会让游戏报「资源下载失败」。
+                self._stop_stale_game()
+                self._wake_screen()
             if recover_startup:
                 self._startup = _GameStartup()
 
@@ -268,6 +282,35 @@ class AdbGameController(GameControllerBase):
             self._watching = True
             self._poll_events(force=True)
             return True
+
+    def _wake_screen(self):
+        """点亮屏幕。
+
+        虚拟屏不会自己点亮设备：息屏时游戏不渲染，取帧只会拿到桌面或黑屏。
+        keep_awake 只重置息屏计时器，点不亮已经熄掉的屏幕，所以启动前要主动唤醒一次。
+        """
+        try:
+            self._call("screen_power", on=True, timeout=3)
+        except AdbError as error:
+            self.log_warning(f"ADB 启动前点亮屏幕失败：{error}")
+            return
+        time.sleep(0.6)
+
+    def _stop_stale_game(self):
+        """新会话启动前清掉残留的游戏进程，避免 Asb 缓存被占用。"""
+        try:
+            if not self._service.is_game_running():
+                return
+        except AdbError as error:
+            self.log_warning(f"ADB 启动前未能确认游戏状态：{error}")
+            return
+        self.log_info("检测到上一轮残留的游戏进程，先结束再启动，避免游戏资源校验失败")
+        try:
+            self._call("stop_app", package=GAME_PACKAGE, timeout=5)
+        except AdbError as error:
+            self.log_warning(f"ADB 启动前结束游戏失败：{error}")
+            return
+        time.sleep(1.5)
 
     def recover_game_start(self, deadline):
         """启动期确认窗口持续消失后，在原虚拟屏补一次启动。"""
@@ -350,7 +393,8 @@ class AdbGameController(GameControllerBase):
                 self._reset_display()
 
     def get_resolution(self):
-        return RESOLUTION
+        """当前虚拟屏预设对应的画面尺寸。1080p 时与 PC 端完全一致。"""
+        return get_adb_display(self.cfg)[0]
 
     def get_window_handle(self) -> int:
         return 0
@@ -430,6 +474,46 @@ class AdbGameController(GameControllerBase):
                 self._min_seq = max(self._min_seq, self._frame_seq + 1)
             return True
 
+    def send_key(self, key, *, timeout=4):
+        """注入设备端放行的系统按键，返回是否送达。
+
+        设备端只接受 BACK、ENTER、ESCAPE、DEL，四个键都不会离开游戏，也不会改动系统状态。
+        按键同样改变画面，因此送达后要把取帧下限推到下一帧，避免用按键前的旧画面判断结果。
+        """
+        from module.automation.input_base import begin_input_dispatch
+
+        name = _SYSTEM_KEYS.get(str(key).strip().lower())
+        if name is None:
+            # 复用触屏形态的既有提示：设备端没有这个键，调用方应改用触摸操作。
+            raise TouchProfileInputError(str(key))
+        with self._lock:
+            if self._failure:
+                raise self._failure
+            if self._display_id is None:
+                raise AdbError("no_display", tr("ADB 尚未准备游戏画面，请先启动游戏"))
+            self._poll_events()
+            if not self._display_available():
+                return False
+            if self._display_id == 0 and not (self._landscape and self._emulator_game_has_focus()):
+                return False
+            pause_ctl.check_stop()
+            if not begin_input_dispatch(time.monotonic()):
+                return False
+            try:
+                response, _ = self._call("key", timeout=timeout, keycode=name, display_id=self._display_id)
+            except AdbError as error:
+                if error.code in _TEMPORARY_INPUT_ERRORS:
+                    return False
+                if error.code == "inject_denied":
+                    raise AdbError(error.code, tr("Android 拒绝触摸注入，请检查 USB 调试（安全设置）是否开启")) from error
+                raise
+            if not response.get("delivered"):
+                return False
+            if self._display_id != 0:
+                self._input_ns = response["input_ns"]
+                self._min_seq = max(self._min_seq, self._frame_seq + 1)
+            return True
+
     def capture_frame(self, crop=(0, 0, 1, 1), *, prefer_frame=True, fresh=False) -> FrameCapture:
         """截图等待暂时无帧时返回 False，断线和登录中断立即抛出 AdbError。"""
         with self._lock:
@@ -440,7 +524,7 @@ class AdbGameController(GameControllerBase):
             self._poll_events()
             if not self._display_available():
                 return False
-            pixels = _pixel_crop(crop)
+            pixels = _pixel_crop(crop, self.get_resolution())
             if self._display_id == 0:
                 result = self._capture_emulator(pixels)
             else:
@@ -491,7 +575,7 @@ class AdbGameController(GameControllerBase):
             try:
                 data = self._read_emulator_png(refresh_display=attempt > 0)
                 pause_ctl.check_stop()
-                image = self._decode_emulator_png(data, pixels)
+                image = self._decode_emulator_png(data, pixels, self.get_resolution())
             except AdbError as error:
                 self._landscape = False
                 pause_ctl.check_stop()
@@ -528,7 +612,7 @@ class AdbGameController(GameControllerBase):
         return adb.run(*command, "-d", display_id, binary=True)
 
     @staticmethod
-    def _decode_emulator_png(data, pixels):
+    def _decode_emulator_png(data, pixels, resolution=RESOLUTION):
         if not data:
             raise AdbError("invalid_response", tr("模拟器 display 0 的截图输出为空"), frame_only=True)
         if not data.startswith(_PNG_SIGNATURE):
@@ -537,7 +621,7 @@ class AdbGameController(GameControllerBase):
             ), frame_only=True)
         try:
             with Image.open(BytesIO(data)) as image:
-                if image.size != RESOLUTION:
+                if image.size != tuple(resolution):
                     return None
                 x, y, w, h = pixels
                 return image.crop((x, y, x + w, y + h)).convert("RGB")

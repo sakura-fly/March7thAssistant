@@ -14,7 +14,7 @@ from module.automation.automation import screenshot_retry_timeout
 from module.automation.background_input import GameWindowLost, input_wait_limit
 from module.automation.input_base import observe_input_dispatch
 from module.config import cfg
-from module.config.platform import get_ui_profile
+from module.config.platform import get_control_backend, get_ui_profile
 from module.logger import log
 from module.notification.notification import NotificationLevel
 from module.screen import screen
@@ -108,6 +108,9 @@ SAFE_BENEFITS = ("免费刷新", "额外金币", "获得金币", "简易装备",
 EVENT_RISKS = ("失去", "消耗", "出售", "替换", "变为", "无法上场", "随机移除", "敌人难度", "扣除", "损失")
 INVESTMENT_BLACKLIST = ("全员晋升",)
 INVESTMENT_RESTRICTIONS = ("节省工位", "只有3个备战", "奋斗协议", "钻石商人", "长线空头", "无法合成")
+# 按位置兜底放置主角光环时，起点肖像低于该分数就认定「这一格不是记录的那张卡」并跳过。
+# 只拦明确认错人的情况：分数偏低但不像别人时仍按位置试，避免名字与肖像都读不出时什么都不做。
+HALO_POSITION_IDENTITY_MIN = 0.35
 
 
 def task_limit_seconds(minutes) -> int | None:
@@ -254,7 +257,7 @@ class HaloSelection:
 
     def same_face(self, frame):
         return (self.selected_face is not None
-                and cv2.absdiff(frame.crop(ui.HALO_TARGET_FACE), self.selected_face).mean() <= 20)
+                and cv2.absdiff(frame.crop(ui.halo_target_face_area()), self.selected_face).mean() <= 20)
 
 
 class CurrencyWars:
@@ -294,6 +297,9 @@ class CurrencyWars:
         self.halo_identity_retries: dict[str, int] = {}
         self.tea_menu_fallback = None
         self.halo_excluded = set()
+        self.core_front_retries: dict[str, int] = {}
+        self.halo_row_dy = 0
+        self.deployment_blocked: set[tuple[str, int]] = set()
         self.stage_refreshes = {}
         self.deployment_stage = None
         self.deployment_moves = ()
@@ -344,6 +350,15 @@ class CurrencyWars:
             raise CurrencyWarsReadTimeout(f"OCR 识别失败：{error}") from error
         recognized = perf_counter()
         frame = ui.Frame.from_ocr(auto.screenshot, auto.ocr_result)
+        if ui.LAYOUT_X_RATIO != 1.0 and frame.page == Page.UNKNOWN:
+            # 手机端多数界面是横向压缩排布，但职级、结算等页面仍是 PC 排布。
+            # 一套布局判不出来时换另一套再判一次：只重算坐标，不重新 OCR。
+            alternative = ui.Frame.from_ocr(auto.screenshot, auto.ocr_result, layout=1.0)
+            if alternative.page != Page.UNKNOWN:
+                frame = alternative
+        if frame.page == Page.UNKNOWN:
+            # 标定新页面需要原始帧与文字坐标，失败现场只留日志是猜不出来的。
+            ui.dump_frame(frame, "unknown")
         if frame.dance_overlay:
             frame.dance_observation = f"截图 {captured - started:.2f} 秒，OCR {recognized - captured:.2f} 秒"
             log.debug(f"梦境交织共舞{frame.dance_observation}")
@@ -484,7 +499,7 @@ class CurrencyWars:
         elif frame.page in (Page.BATTLE, Page.CONFLICT, Page.UNKNOWN):
             raise CurrencyWarsActionUnready("当前画面不允许发送战前输入")
         x, y = point
-        pos = auto.find_element((x / 1920, y / 1080, 0, 0), "crop",
+        pos = auto.find_element((*ui.screen_point(point, frame.layout), 0, 0), "crop",
                                 take_screenshot=False, need_ocr=False)
         if pos is None:
             raise CurrencyWarsActionUnready("未能映射游戏窗口点击坐标")
@@ -495,9 +510,9 @@ class CurrencyWars:
         self._check_budget()
         if frame is not self.frame or frame.page != page:
             raise CurrencyWarsActionUnready("未确认备战棋盘，取消拖动")
-        src = start[0] / 1920, start[1] / 1080
-        dst = end[0] / 1920, end[1] / 1080
-        rest = POINTER_REST[0] / 1920, POINTER_REST[1] / 1080
+        src = ui.screen_point(start, frame.layout)
+        dst = ui.screen_point(end, frame.layout)
+        rest = ui.screen_point(POINTER_REST, frame.layout)
 
         def drag():
             delivered = auto.drag_mouse(src, dst, duration=0.5, end_pause=0.10, take_screenshot=False)
@@ -514,7 +529,7 @@ class CurrencyWars:
         用户光标；光标原本落在游戏画面范围内时（即使游戏被其他窗口盖住）留在左上角，否则商店卡、棋盘卡会一直按
         用户光标的位置悬停。"""
         self.pointer_parked_stage = stage
-        rest = POINTER_REST[0] / 1920, POINTER_REST[1] / 1080
+        rest = ui.screen_point(POINTER_REST, self.frame.layout if self.frame is not None else None)
         try:
             with self._recovery_input_wait():
                 moved = self._dispatch_input(auto.park_mouse, rest)
@@ -772,6 +787,7 @@ class CurrencyWars:
             return f.page == Page.RANK and f.rank_mode == self.mode
 
         if not rank_page(frame) or frame.enemy_rank is None:
+            ui.dump_frame(frame, "rank")
             frame = self._expect(lambda f: rank_page(f) and f.enemy_rank is not None,
                                  8, "未确认同模式的职级页和敌人难度")
         return_to_highest = difficulty == "highest" or (
@@ -1062,7 +1078,9 @@ class CurrencyWars:
 
     @staticmethod
     def _native_exit_prompt(frame):
-        return frame.page == Page.END_MATCH_CONFIRM and frame.end_match_confirm_area == ui.END_ACTIVE_MATCH_CONFIRM_BUTTON
+        return (frame.page == Page.END_MATCH_CONFIRM
+                and frame.end_match_confirm_area in (ui.END_ACTIVE_MATCH_CONFIRM_BUTTON,
+                                                     ui.END_ACTIVE_MATCH_CONFIRM_BUTTON_MOBILE))
 
     def _restart_match(self, frame, *, can_exit, recovered=None, start_new=True, owns_exit_prompt=False,
                        require_same_origin=False):
@@ -1418,7 +1436,7 @@ class CurrencyWars:
                     slot = replace(slot, blocked=True)
                     self.slot_cache.pop(key, None)
                 name = detail.employee_name(local=True) if not slot.blocked else None
-                if role := detail.find("前台", "后台", "前后台", area=ui.DETAIL_ROLE):
+                if role := detail.find("前台", "后台", "前后台", area=detail.detail_area("role")):
                     front, back = "前" in role.text, "后" in role.text
                 if name:
                     output = detail.employee_output(allow_dual=True) if self.lineup else detail.employee_output()
@@ -1445,7 +1463,7 @@ class CurrencyWars:
         scanned = [replace(slot, unit=replace(slot.unit, has_halo=True))
                    if slot.zone == "front" and slot.unit and frame.assigned_halo(slot.point) else slot
                    for slot in scanned]
-        hp = frame.squad_health if self.lineup else frame.number(ui.BOARD_HP, 150)
+        hp = frame.squad_health if self.lineup else frame.number(ui.hp_area(frame.layout), 150)
         board = strategy.Board(
             frame.stage, frame.gold, hp, occupied, capacity,
             frame.level, frame.experience, tuple(scanned), self.lineup,
@@ -1472,7 +1490,10 @@ class CurrencyWars:
         )
 
     def _close_detail(self, frame):
-        return self._click_to(frame, lambda f: (12, 12),
+        # 手机端点空白处同样取消选中，但左上角是局内返回键，且靠边坐标会被夹到边缘，
+        # 所以改点两排卡之间的背景。
+        point = (12, 12) if frame.layout == 1.0 else (540, 505)
+        return self._click_to(frame, lambda f: point,
                               lambda f: f.page in (Page.BOARD, Page.BENCH_FULL) or f.page in PREP_OVERLAYS,
                               "未退出角色详情", seconds=7)
 
@@ -1570,8 +1591,32 @@ class CurrencyWars:
                             or f.card_equipment(source) != source.unit.equipment
                             or cv2.absdiff(f.slot_mark(upgrade.point), upgrade_portrait).mean() > 20):
                 return None
-            if (f.capacity != (board.used, board.capacity) or not source_ready(f) or not destination_free(f)
-                    or cv2.absdiff(f.slot_mark(source.point), portrait).mean() > 20):
+            # 手机端人口数字常被手牌遮挡少读一位，严格比较会让 available 直接拒绝下发指令，
+            # 日志表现为「角色移动未确认……已尝试 0 次」（一次输入都没发）。
+            # 源格用肖像核对、目标格用占用核对，人口只作为 PC 的附加闸门。
+            capacity_mismatch = f.capacity != (board.used, board.capacity) and not ui.mobile_ui()
+            # 手机端卡面常因抬起/动画与规划时的快照有差异，20 太严会让 available 反复拒绝，
+            # 日志表现为「已尝试 0 次」。放宽到 35 仍能区分不同角色。
+            portrait_limit = 35 if ui.mobile_ui() else 20
+            src_ok = source_ready(f)
+            dst_ok = destination_free(f)
+            if not dst_ok:
+                # 目标格不可用（已被占或被标记）：说明剩余步骤与实际棋盘脱节。
+                # 除了作废计划，还要把这个目标记进黑名单——否则重新规划会再次选中它，
+                # 实机出现过同一目标反复作废 17 次、卡在 1-1 不动的死循环。
+                key = (destination.zone, destination.index)
+                repeated = key in self.deployment_blocked
+                self.deployment_blocked.add(key)
+                self.deployment_moves = ()
+                self.held_deployment = None
+                if not repeated:
+                    log.debug(f"目标卡位不可用，作废部署计划并拉黑重规划（{key[0]}#{key[1]}）")
+                return None
+            diff = cv2.absdiff(f.slot_mark(source.point), portrait).mean()
+            if capacity_mismatch or not src_ok or not dst_ok or diff > portrait_limit:
+                log.debug(f"移动前置未满足（{source.unit.name} {source.zone}→{destination.zone}）："
+                          f"人口={capacity_mismatch} 源就绪={src_ok} 目标空={dst_ok} "
+                          f"肖像差={diff:.0f}/{portrait_limit}")
                 return None
             if verify_stars:
                 stars = self._card_stars(f, source)
@@ -1583,8 +1628,19 @@ class CurrencyWars:
             if f.page in PREP_OVERLAYS - {frame.page}:
                 return True
             board_visible = f.page == Page.BOARD or overflow_deploy and f.page == Page.BENCH_FULL
-            if (not board_visible or f.stage != board.stage or f.capacity != (wanted, board.capacity)
-                    or not f.slot_occupied(destination.point)):
+            if not board_visible or f.stage != board.stage:
+                return False
+            # 手机端 back 格背景花色会让 slot_occupied 判空（std 判据），
+            # 于是「源格已空」这种最直接的拖动证据也被目标格判定拦掉，
+            # 表现为 bench → back 反复「未确认」，每个节点白耗 3 次尝试。
+            if ui.mobile_ui() and not (restore or restores_halo) and not f.slot_occupied(source.point):
+                return True
+            if not f.slot_occupied(destination.point):
+                return False
+            # 手机端人口数字常被手牌遮挡少读一位，元组对不上就整次移动判失败。
+            # 源格已空 + 目标格已占用本身就是拖动的直接证据，人口只作为 PC 的附加校验。
+            if f.capacity != (wanted, board.capacity) and not (
+                    ui.mobile_ui() and not f.slot_occupied(source.point)):
                 return False
             if restores_halo and not f.assigned_halo(destination.point):
                 return False
@@ -1612,13 +1668,21 @@ class CurrencyWars:
             def rejected(f):
                 return can_duplicate and f.page == page and f.stage == board.stage and f.duplicate_deployment()
 
-            updated = self._action(frame, available, drag,
-                                   lambda f: moved(f) or sent and rejected(f), message,
-                                   seconds=3, attempts=2, track_control=False)
+            try:
+                updated = self._action(frame, available, drag,
+                                       lambda f: moved(f) or sent and rejected(f), message,
+                                       seconds=3, attempts=2, track_control=False)
+            except (CurrencyWarsActionUnready, CurrencyWarsReceiptTimeout):
+                ui.dump_frame(self.frame, "move")
+                raise
             if sent and rejected(updated) and not moved(updated):
                 raise CurrencyWarsDuplicateUnit(f"{source.unit.name}已存在同名在阵角色")
         else:
-            updated = self._drag_to(frame, available, moved, message)
+            try:
+                updated = self._drag_to(frame, available, moved, message)
+            except (CurrencyWarsActionUnready, CurrencyWarsReceiptTimeout):
+                ui.dump_frame(self.frame, "move")
+                raise
         if updated.page not in (Page.BOARD, frame.page):
             return updated
         if not self.default_strategy:
@@ -1809,7 +1873,7 @@ class CurrencyWars:
     def _final_boss_ready(frame):
         return (frame.page == Page.BOARD and frame.stage and frame.stage.startswith("3-")
                 and frame.has("首领", area=(1120, 67, 1430, 121))
-                and frame.find("出战", area=ui.BOARD_FIGHT)
+                and frame.find("出战", area=ui.fight_area(frame.layout))
                 and frame.capacity and frame.capacity[0] == frame.capacity[1]
                 and any(slot.zone == "front" and slot.occupied for slot in frame.slots()))
 
@@ -1879,8 +1943,27 @@ class CurrencyWars:
                     or self._box_count(f) > boxes
                 )
 
-            frame = self._drag_to(frame, sweep, collected, "拖动后未确认收集节点奖励",
-                                  seconds=4, attempts=1, track_control=False)
+            try:
+                frame = self._drag_to(frame, sweep, collected, "拖动后未确认收集节点奖励",
+                                      seconds=4, attempts=1, track_control=False)
+            except (CurrencyWarsActionUnready, CurrencyWarsReceiptTimeout) as error:
+                # 手机端晶矿球位与拖动范围未标定：留现场帧。
+                ui.dump_frame(self.frame, "orb")
+                # 晶矿球里装的是角色，横向扫过不一定结算；补一次「拖到空备战席」的兜底。
+                def orb_to_bench(f):
+                    found = collectable(f)
+                    empty = [slot for slot in f.bench_slots() if not slot.occupied and not slot.blocked]
+                    if not found or not empty:
+                        return None
+                    x, y = found[0]
+                    target = min(empty, key=lambda s: abs(s.point[0] - x) + abs(s.point[1] - y))
+                    return (x, y), target.point
+
+                try:
+                    frame = self._drag_to(self.frame, orb_to_bench, collected, "拖到备战席后仍未收集晶矿",
+                                          seconds=5, attempts=1, track_control=False)
+                except (CurrencyWarsActionUnready, CurrencyWarsReceiptTimeout):
+                    raise error
             if blocked(frame) and frame.page not in PREP_OVERLAYS:
                 if swept is not None and not near_blocked(swept):
                     blocked_orbs.append(swept)
@@ -1963,7 +2046,7 @@ class CurrencyWars:
 
         def launch(f):
             if current_shop(f) and (card := f.rail_launch()):
-                return ui.RAIL_LAUNCH_CENTER if key in self.deferred_operations else card.point
+                return ui.rail_launch_center() if key in self.deferred_operations else card.point
             return None
 
         closes = 0
@@ -2016,7 +2099,7 @@ class CurrencyWars:
 
         def refresh_button(f):
             if f.gold == before.gold and f.shop_refresh_price == price and not f.shop_catalog_changed(before):
-                if label := f.find(*labels, area=ui.SHOP_REFRESH):
+                if label := f.find(*labels, area=ui.shop_refresh_area()):
                     return label.point
             return None
 
@@ -2188,7 +2271,7 @@ class CurrencyWars:
                 return frame, refreshes, confirmed
             price = frame.shop_refresh_price
             if self.default_strategy:
-                if refreshes or price != 0 or not frame.has("免费刷新", area=ui.SHOP_REFRESH):
+                if refreshes or price != 0 or not frame.has("免费刷新", area=ui.shop_refresh_area()):
                     break
             else:
                 if price is None or not strategy.should_refresh(shop_board, price, refreshes,
@@ -2259,8 +2342,14 @@ class CurrencyWars:
         def send(f, *, mark_sent):
             nonlocal notice_cleared
             notice_cleared = not f.experience_gain
+            touch = get_control_backend(cfg) == "adb"
             for _ in range(purchases):
-                if self._dispatch_input(auto.press_key, "f", mark_sent=mark_sent, before_input=mark_purchase) is False:
+                if touch:
+                    # 手机端没有交互键，点「购买经验」按钮；买几次点几次。
+                    delivered = self._tap(f, ui.xp_area("point"), mark_sent=mark_sent, before_click=mark_purchase)
+                else:
+                    delivered = self._dispatch_input(auto.press_key, "f", mark_sent=mark_sent, before_input=mark_purchase)
+                if delivered is False:
                     return False
             return True
 
@@ -2335,7 +2424,9 @@ class CurrencyWars:
                 status = "部分按键未生效且没有扣费，本节点按现场经验补买一次"
             else:
                 status = "已确认部分经验到账，本节点暂缓再次购买"
-            log.info(f"{status}，按 F {sent} 次，金币 {board.gold} → {updated.gold}，"
+            # 手机端没有交互键，按的是「购买经验」按钮，日志不要写成按 F。
+            action = "点击" if get_control_backend(cfg) == "adb" else "按 F"
+            log.info(f"{status}，{action} {sent} 次，金币 {board.gold} → {updated.gold}，"
                      f"经验 {board.exp} → {updated.experience}")
         return updated
 
@@ -2677,13 +2768,13 @@ class CurrencyWars:
         if not self.default_strategy and frame.employee_name(local=True) != slot.unit.name:
             log.warning(f"未确认{slot.unit.name}的装备目标，跳过本次穿戴")
             return self._close_detail(frame)
-        if frame.equipment_full() or not frame.find(*ui.DETAIL_RECOMMEND, area=ui.DETAIL_EQUIP):
+        if frame.equipment_full() or not frame.find(*ui.DETAIL_RECOMMEND, area=frame.detail_area("equip")):
             if not self.default_strategy:
                 self._remember_equipment(board_frame, slot)
             return self._close_detail(frame)
         try:
             frame = self._click_to(
-                frame, lambda f: ui.point(f.find(*ui.DETAIL_RECOMMEND, area=ui.DETAIL_EQUIP)),
+                frame, lambda f: ui.point(f.find(*ui.DETAIL_RECOMMEND, area=f.detail_area("equip"))),
                 lambda f: f.page == Page.EQUIPMENT or f.page in PREP_OVERLAYS,
                 "未打开装备推荐", seconds=6,
             )
@@ -2846,10 +2937,23 @@ class CurrencyWars:
         fronts = [slot for slot in available if slot.unit
                   and (slot.point if self.default_strategy else slot.unit.name) not in self.halo_excluded]
         if not fronts:
+            # 取消「替换已有光环」会把目标加入 halo_excluded。反复取消几次后前台角色会被全部排除，
+            # 再进这里就永远找不到候选、卡死在光环节点。排除名单只是避免连续重试同一人，
+            # 不该让整条流程无路可走：一个候选都不剩时清空它，从上一次被取消的目标之外重新选。
+            excluded = set(self.halo_excluded)
+            self.halo_excluded.clear()
+            available = [slot for slot in board.slots if slot.zone == "front" and slot.occupied and not slot.blocked
+                         and not frame.assigned_halo(slot.point)]
+            fronts = [slot for slot in available if slot.unit and (
+                slot.point if self.default_strategy else slot.unit.name) not in excluded]
+            if not fronts:
+                fronts = available
             # 姓名或站位标记漏读时，仍能用已占用且未分配光环的真实卡位进入选主角页。
-            fronts = [slot for slot in available if slot.unit is None and frame.slot_occupied(slot.point)]
+            if not fronts:
+                fronts = [slot for slot in available if slot.unit is None and frame.slot_occupied(slot.point)]
             if not fronts:
                 raise CurrencyWarsError("主角光环节点没有可确认的前台角色")
+            log.debug(f"光环候选已被排除名单占满，清空后重新选（原排除 {len(excluded)} 项）")
             target = fronts[0]
         elif self.default_strategy:
             target = max(fronts, key=strategy.default_priority)
@@ -2878,7 +2982,7 @@ class CurrencyWars:
         )
         return self._click_to(
             frame, lambda f: ui.point(f.find("返回主角选择", area=ui.TEA_RETURN)
-                                      or f.find("选择主角", area=ui.BOARD_FIGHT)),
+                                      or f.find("选择主角", area=ui.fight_area(f.layout))),
             lambda f: f.page == Page.HALO, "未打开主角光环", seconds=18,
         )
 
@@ -2915,11 +3019,43 @@ class CurrencyWars:
         slots = frozenset((s.zone, s.index, s.occupied, s.blocked, s.unit) for s in board.slots)
         return board.stage, board.used, board.capacity, board.hp, slots
 
+    @staticmethod
+    def _core_on_front(board) -> bool:
+        """核心必须在前台，才算真的回到目标阵容。
+
+        主角光环按位置兜底时可能把光环拖给别人，核心随后被换到备战席，而棋盘布局
+        仍与历史一致，流程就会误判「已复原」直接收敛。这里补一道核心位置核对：
+        核心不在棋盘上（没抽到/已卖）时不拦，避免卡住部署。
+        """
+        core = getattr(board, "core", "") or ""
+        if not core:
+            return True
+        owned = [slot for slot in board.slots if slot.occupied and slot.unit and slot.unit.name == core]
+        if not owned:
+            return True
+        return any(slot.zone == "front" for slot in owned)
+
+    @staticmethod
+    def _core_misplaced(board) -> bool:
+        """核心已被挤到后台（已上场但不在前排）。
+
+        只看「在后台」这一种：核心还在备战席时是正常开局或待命，交给常规部署安排上场，
+        不该在这里告警重规划，否则每个节点开局都会白耗一次重试机会。
+        """
+        core = getattr(board, "core", "") or ""
+        if not core:
+            return False
+        owned = [slot for slot in board.slots if slot.occupied and slot.unit and slot.unit.name == core]
+        return bool(owned) and all(slot.zone != "front" for slot in owned) and any(
+            slot.zone == "back" for slot in owned)
+
     def _next_deployment(self, board):
         if self.deployment_stage != board.stage:
             self.deployment_stage = board.stage
             self.deployment_moves = ()
             self.held_deployment = None
+            # 黑名单按节点生效：换节点后棋盘重排，旧结论不再成立。
+            self.deployment_blocked.clear()
         slots = {(slot.zone, slot.index): slot for slot in board.slots}
         while self.deployment_moves:
             original, target = self.deployment_moves[0]
@@ -2946,12 +3082,23 @@ class CurrencyWars:
             self.deployment_moves = ()
         if self.held_deployment is not None:
             return None
-        if (board.front_count and board.used <= board.capacity
-                and self._deployment_layout(board) in self.deployment_history):
+        retries = self.core_front_retries.get(board.stage, 0)
+        deployed = self._deployment_layout(board) in self.deployment_history
+        if (board.front_count and board.used <= board.capacity and deployed
+                and (self._core_on_front(board) or retries >= 3)):
             # 同节点已从这套阵容成功执行过部署。保留当前阵容，继续商店、经验和装备。
             log.debug(f"{board.stage}已回到本节点部署过的阵容，暂缓重复换位")
             return None
-        self.deployment_moves = strategy.deployment(board)
+        if (board.front_count and board.used <= board.capacity and deployed
+                and self._core_misplaced(board) and retries < 3):
+            self.core_front_retries[board.stage] = retries + 1
+            log.warning(f"{board.stage}核心{board.core}已被挤到后台，重新规划部署"
+                        f"把它放回前排（{retries + 1}/3）")
+        blocked = self.deployment_blocked
+        plan_board = board if not blocked else replace(board, slots=tuple(
+            replace(slot, blocked=True) if (slot.zone, slot.index) in blocked else slot
+            for slot in board.slots))
+        self.deployment_moves = strategy.deployment(plan_board)
         return self.deployment_moves[0] if self.deployment_moves else None
 
     def _recover_deployment(self, board, error):
@@ -3049,12 +3196,15 @@ class CurrencyWars:
 
         def sell(f):
             current = f.employee_name(local=identified)
-            if (f.preparation_banner or f.shop_open or f.employee_deployment_locked()
+            # 详情页左侧仍露出棋盘，「备战阶段」横幅一直留在画面里。手机端详情面板更窄、挡不住
+            # 横幅，用 preparation_banner 判断会把每一张卡都当成「已退回备战」直接关掉详情，
+            # 于是一整局都没点过出售。改为以页面是否仍是角色详情为准。
+            if (f.page != Page.DETAIL or f.shop_open or f.employee_deployment_locked()
                     or (current or name) in strategy.SPECIAL
                     or (name and current and current != name)
                     or any(mark.std(axis=(0, 1)).max() >= 24 for mark in f.equipped_slots())):
                 return None
-            point = ui.point(f.find("出售", area=ui.DETAIL_SELL))
+            point = ui.point(f.find("出售", area=f.detail_area("sell")))
             return (point,) if point is not None else None
 
         def cleared(f):
@@ -3076,6 +3226,11 @@ class CurrencyWars:
             return self._tap(f, point, mark_sent=mark_sent, before_click=mark_sale)
 
         if not sell(detail):
+            ui.dump_frame(detail, "detail")
+            log.info(f"角色详情未出现可售按钮：page={detail.page.value} 商店={detail.shop_open} "
+                     f"部署锁定={detail.employee_deployment_locked()} "
+                     f"出售={bool(detail.find('出售', area=detail.detail_area('sell')))} "
+                     f"姓名={detail.employee_name(local=identified)}")
             return self._close_detail(detail), False
         message = f"出售{name}后未确认腾出备战位" if identified else "出售候补后未确认备战格变化"
         frame = self._action(detail, sell, send, advanced, message, seconds=8 if identified else 4, attempts=1)
@@ -3092,7 +3247,7 @@ class CurrencyWars:
         return frame, False
 
     def _default_space_cost(self, frame, board, copies, skipped):
-        if board.used < board.capacity or not board.front_count or not frame.find("购买经验", area=ui.BOARD_XP):
+        if board.used < board.capacity or not board.front_count or not frame.find("购买经验", area=ui.xp_area("button")):
             return None
         if board.used == board.capacity and not strategy.default_deployment(
                 replace(board, capacity=board.capacity + 1), copies, skipped, overflow=True):
@@ -3336,10 +3491,24 @@ class CurrencyWars:
                 details.append(f"第 {slot.index + 1} 格{name}（{reason}）")
             log.debug(f"货币战争 {mode_name} {stage} 备战席{context}，" + "；".join(details))
 
+    def _dismiss_item_tooltip(self, frame):
+        """关掉道具说明浮层：它盖住右侧棋盘，会让空卡位被判成有卡。"""
+        if frame.page != Page.BOARD or not frame.item_tooltip:
+            return frame
+        log.info("关闭道具说明浮层")
+        try:
+            return self._click_to(
+                frame, lambda f: (860, 150) if f.item_tooltip else None,
+                lambda f: not f.item_tooltip, "道具说明浮层未关闭", seconds=4, attempts=1,
+            )
+        except (CurrencyWarsActionUnready, CurrencyWarsReceiptTimeout):
+            return self.frame
+
     def _prepare(self, frame):
         stage = frame.stage
         if stage and self.pointer_parked_stage != stage:
             self._park_pointer(stage)
+        frame = self._dismiss_item_tooltip(frame)
         frame = self._settle_board(frame)
         if frame.page != Page.BOARD or frame.stage != stage:
             return frame
@@ -3454,7 +3623,7 @@ class CurrencyWars:
                     return frame
                 shop_needed = bought
                 continue
-            if (try_experience and (stage, "经验") not in self.deferred_operations and frame.find("购买经验", area=ui.BOARD_XP)
+            if (try_experience and (stage, "经验") not in self.deferred_operations and frame.find("购买经验", area=ui.xp_area("button"))
                     and self._can_buy_exp(board, price)):
                 try:
                     frame = self._buy_exp(frame, board, price)
@@ -3501,7 +3670,8 @@ class CurrencyWars:
             if (not self.in_match or self.result is not None
                     or frame.page != Page.BOARD or not frame.stage or not frame.capacity
                     or frame.combat_buttons or frame.shop_open or frame.preparation_banner or frame.halo_preview()
-                    or not frame.has("备战阶段", area=ui.BOARD_STAGE) or not frame.find("商店", area=ui.BOARD_SHOP)
+                    or not frame.has("备战阶段", area=ui.stage_area(frame.layout))
+                    or not frame.find("商店", area=ui.BOARD_SHOP)
                     or not (advance := frame.board_advance)):
                 return None
             key = frame.stage, frame.capacity, advance.text
@@ -4074,6 +4244,9 @@ class CurrencyWars:
             "补给阶段": (ui.SUPPLY_CONFIRM, (1692, 984)),
             "遭遇节点": (ui.ENCOUNTER_CONFIRM, (1083, 900)),
         }.get(title, (ui.CHOICE_CONFIRM, None))
+        if title == "遭遇节点" and frame.layout != 1.0:
+            # 手机端的「选择」按钮在提示语下方，区域要比 PC 更低。
+            confirm_area, confirm_point = ui.ENCOUNTER_CONFIRM_MOBILE, (960, 990)
 
         def is_single_supply(f):
             count = f.supply_selection() if title == "补给阶段" else None
@@ -4276,6 +4449,8 @@ class CurrencyWars:
     def _recover_halo_identity(self, frame, scores, reason):
         if frame.page != Page.HALO:
             return frame
+        # 手机端主角选择页卡位与头像模板尺寸未标定：相似度偏低时留现场帧。
+        ui.dump_frame(frame, "halo")
         selection = self.halo_candidate
         target, _ = selection.cards[0]
         stage = selection.stage
@@ -4302,14 +4477,35 @@ class CurrencyWars:
         return updated
 
     def _place_halo_by_position(self, frame, selection):
-        before = frame.crop(ui.HALO_TARGET_FACE)
+        # 第二次光环时棋盘上已经有角色，卡位行位置与首次不同：
+        # 进兜底前用当前帧重新算一次行偏移，别沿用 _select_halo_target 的旧值。
+        if ui.mobile_ui() and selection.cards:
+            slot, portrait = selection.cards[0]
+            # 槽里已经是目标角色：上一次拖动其实成功了，只是 placed 没判出来。
+            # 此时再拖一次会把 before 变成「已放入」的状态，之后永远判不出变化。
+            if frame.halo_portrait_scores((ui.halo_target(),), portrait)[0] >= ui.HALO_PORTRAIT_MIN_SCORE:
+                log.info("主角槽已是目标角色，跳过按位置放置")
+                return frame
+            self.halo_row_dy = self._halo_row_offset(frame, portrait, slot.index)
+        before = frame.crop(ui.halo_target_face_area())
         previous = None
         attempted = 0
 
         def positions(_):
-            if attempted < len(selection.cards) and previous is None:
-                slot, _ = selection.cards[attempted]
-                return ui.HALO_FRONT[slot.index], ui.HALO_TARGET
+            nonlocal attempted
+            # 手机端卡位是重新标定的，站位记录最容易和画面对不上：起点肖像明显是别人时
+            # 跳过该候选，避免把光环拖给错误的角色。PC 坐标本身可靠，保持「按位置依次尝试」。
+            while attempted < len(selection.cards) and previous is None:
+                slot, portrait = selection.cards[attempted]
+                start = ui.halo_front_points(self.halo_row_dy)[slot.index]
+                if not ui.mobile_ui():
+                    return start, ui.halo_target()
+                score = frame.halo_portrait_scores((start,), portrait)[0]
+                if score >= HALO_POSITION_IDENTITY_MIN:
+                    return start, ui.halo_target()
+                log.info(f"{selection.stage} 前台第 {slot.index + 1} 格肖像明显不符（{score:.2f}），"
+                         f"跳过按位置放置")
+                attempted += 1
             return None
 
         def mark_drag():
@@ -4328,9 +4524,10 @@ class CurrencyWars:
             face = f.halo_target_face
             changed = (attempted > 0 and face is not None
                        and cv2.absdiff(face, before).mean() > 20)
-            settled = changed and previous is not None and cv2.absdiff(face, previous).mean() <= 12
+            # 不再要求「连续两帧稳定」：放入角色后槽内有旋转发光特效，画面一直在变，
+            # 稳定性判据永远不成立（实机 dump55：角色明明已经放进槽里，却报未确认）。
             previous = face if changed else None
-            return settled
+            return changed
 
         try:
             updated = self._action(
@@ -4338,27 +4535,48 @@ class CurrencyWars:
                 seconds=6, attempts=len(selection.cards), track_control=False,
             )
         except CurrencyWarsRecoverable as error:
+            # 手机端卡位行会随备战席有无卡整体位移，留现场帧便于核对拖动起终点。
+            ui.dump_frame(self.frame, "halo")
             raise CurrencyWarsPageBlocked(self.frame, f"{selection.stage} {error}，已保留当前现场") from error
         if updated.page == Page.HALO:
             index = attempted - 1
             cards = selection.cards[index:] + selection.cards[:index]
-            self.halo_candidate = replace(selection, cards=cards, selected_face=updated.crop(ui.HALO_TARGET_FACE).copy())
+            self.halo_candidate = replace(selection, cards=cards, selected_face=updated.crop(ui.halo_target_face_area()).copy())
         return updated
+
+    def _halo_row_offset(self, frame, portrait, index) -> int:
+        """挑出主角选择页卡位行的纵向偏移。
+
+        那一排 4 张卡的 y 不固定：dump34 实测 658、dump48 实测 568，相差 90 像素，
+        取决于场内有没有备战席卡。用肖像匹配逐行打分，取最像的一行。
+        """
+        if not ui.mobile_ui():
+            return 0
+        best_score, best_dy = 0.0, 0
+        for dy in ui.HALO_ROW_OFFSETS:
+            score = frame.halo_portrait_scores(ui.halo_front_points(dy), portrait)[index]
+            if score > best_score:
+                best_score, best_dy = score, dy
+        if best_dy:
+            log.debug(f"主角选择页卡位行偏移 {best_dy}（肖像 {best_score:.2f}）")
+        return best_dy
 
     def _select_halo_target(self, frame):
         selection = self.halo_candidate
         if selection.same_face(frame):
             return frame
         target, portrait = selection.cards[0]
-        source = ui.HALO_FRONT[target.index]
+        # 卡位行整体位置每次都可能不同，先用肖像挑出最像的一行，后续拖动/打分都用它。
+        self.halo_row_dy = self._halo_row_offset(frame, portrait, target.index)
+        source = ui.halo_front_points(self.halo_row_dy)[target.index]
         scores = ()
 
         def portrait_matches(f):
-            return f.halo_portrait_scores((ui.HALO_TARGET,), portrait)[0] >= ui.HALO_PORTRAIT_MIN_SCORE
+            return f.halo_portrait_scores((ui.halo_target(),), portrait)[0] >= ui.HALO_PORTRAIT_MIN_SCORE
 
         def source_matches(f):
             nonlocal scores
-            scores = f.halo_portrait_scores(ui.HALO_FRONT, portrait)
+            scores = f.halo_portrait_scores(ui.halo_front_points(self.halo_row_dy), portrait)
             score = scores[target.index]
             other = max(value for index, value in enumerate(scores) if index != target.index)
             return score >= ui.HALO_PORTRAIT_MIN_SCORE and score - other >= ui.HALO_PORTRAIT_MIN_GAP
@@ -4375,9 +4593,23 @@ class CurrencyWars:
         if frame.page != Page.HALO:
             return frame
 
+        def _slot_filled(f):
+            # 手机端用底部提示文字判断（空槽「尚未选择主角角色和光环」/ 有角色「尚未选择主角光环」），
+            # 比「槽区像素差异」可靠：槽内角色带发光特效和缩放，像素差异不稳定，
+            # 且 selected_face 一旦被更新成「已放入」画面，差异判据就永远失效。
+            if ui.mobile_ui():
+                return f.halo_target_present()
+            # PC 保持原有像素差异判据（单测验证的就是这套语义）。
+            if f.halo_target_face is None or selection.selected_face is None:
+                return False
+            return cv2.absdiff(f.halo_target_face, selection.selected_face).mean() > 40
+
         placed_target = False
         for attempt in range(2):
-            if portrait_matches(frame):
+            # 槽内已放入目标角色的判定不能只靠肖像匹配：槽里的卡带发光特效和缩放，
+            # 与备战页裁的肖像差异常常过不了 0.72，于是明明放好了还继续拖（实机 1-9 拖了 3 次）。
+            # 槽区画面相对进入光环页时发生了明显变化，同样说明角色已经放进去。
+            if portrait_matches(frame) or _slot_filled(frame):
                 break
             if frame.halo_target_present():
                 if placed_target and (self.default_strategy or target.unit is None):
@@ -4386,20 +4618,29 @@ class CurrencyWars:
                     try:
                         frame, matches = self._inspect_halo_target(frame, target.unit.name)
                     except CurrencyWarsRecoverable as error:
-                        return self._recover_halo_identity(self.frame, scores, str(error))
+                        # 肖像分数已经很高（实机 0.925）时，详情核对只是二次确认：
+                        # 打不开详情不该推翻判断、退回备战整轮重来，
+                        # 直接跳出循环走下面的按位置兜底放置，更快也更稳。
+                        log.warning(f"光环详情核对失败，改走按位置放置：{error}")
+                        break
                     if matches or (matches is None and placed_target):
                         break
             if attempt:
                 return self._recover_halo_identity(frame, scores, "光环详情未确认角色")
 
             # 取消替换后，游戏可能仍保留前一次预选。拖放后核对中央角色已变化。
-            previous_face = frame.crop(ui.HALO_TARGET_FACE) if frame.halo_target_present() else None
+            previous_face = frame.crop(ui.halo_target_face_area()) if frame.halo_target_present() else None
 
             def placed(f):
                 if f.page != Page.HALO:
                     return f.page in HALO_EXIT_PAGES
-                return portrait_matches(f) or (placed_target and f.halo_target_present() and (
-                    previous_face is None or cv2.absdiff(f.crop(ui.HALO_TARGET_FACE), previous_face).mean() > 20
+                # 手机端 halo_target_present 的语义是「槽里已有角色」（靠底部提示文字），
+                # 正是拖动这一步要等的结果；PC 保持原有「画面相对拖动前变化」的判据。
+                if ui.mobile_ui():
+                    return portrait_matches(f) or f.halo_target_present()
+                return portrait_matches(f) or (placed_target and (
+                    previous_face is None
+                    or cv2.absdiff(f.crop(ui.halo_target_face_area()), previous_face).mean() > 20
                 ))
 
             def mark_drag():
@@ -4411,14 +4652,14 @@ class CurrencyWars:
 
             try:
                 frame = self._action(
-                    frame, lambda f: (source, ui.HALO_TARGET) if source_matches(f) else None,
+                    frame, lambda f: (source, ui.halo_target()) if source_matches(f) else None,
                     drag, placed, "主角光环未确认放入角色", seconds=8, attempts=3,
                 )
             except CurrencyWarsActionUnready as error:
                 return self._recover_halo_identity(self.frame, scores, str(error))
             if frame.page != Page.HALO:
                 return frame
-        self.halo_candidate = replace(selection, selected_face=frame.crop(ui.HALO_TARGET_FACE).copy())
+        self.halo_candidate = replace(selection, selected_face=frame.crop(ui.halo_target_face_area()).copy())
         return frame
 
     def _halo(self, frame):
@@ -4511,6 +4752,10 @@ class CurrencyWars:
                 return None
             if effect is not None:
                 _, index, title = effect
+                if ui.mobile_ui():
+                    # 手机端描述区不可点：实机 1-9 把「羁绊」当标题后连点 (366,462)
+                    # 三次都没选中，统一改点卡片中心。PC 的标题位置可点，保持原样。
+                    return ui.Label(title.text, ui.HALO_OPTION_POINTS[index])
                 return f.halo_title_label(index) or ui.Label(title.text, ui.HALO_OPTION_POINTS[index])
             choices = f.halo_fallbacks()
             if self.default_strategy and allowed:
@@ -4523,7 +4768,13 @@ class CurrencyWars:
             return ui.Label("光环卡片", ui.HALO_OPTION_POINTS[index])
 
         def confirm(f):
-            return ui.point(f.find("确认", area=ui.HALO_CONFIRM)) or (969, 954)
+            if ui.mobile_ui():
+                # 诊断：点确认前打印两个选项的高亮比例，用于标定「已选中」的阈值。
+                # halo_effect_selected 在手机端只有这条路径会触发，正常流程不依赖它
+                # （halo_target_present 优先看确认按钮是否点亮）。
+                for probe in (0, 1):
+                    f.halo_effect_selected(probe)
+            return ui.point(f.find("确认", area=ui.halo_confirm_area())) or ui.halo_confirm_fallback()
 
         updated = self._choose_single(
             frame, option, confirm, advanced, "主角光环点选并确认后未转场",
@@ -4560,13 +4811,13 @@ class CurrencyWars:
 
     def _inspect_halo_target(self, frame, name):
         detail = self._click_to(
-            frame, lambda f: ui.point(f.find("角色详情", area=ui.HALO_DETAIL_BUTTON))
+            frame, lambda f: ui.point(f.find("角色详情", area=ui.halo_detail_button_area()))
             if f.halo_target_present() else None,
             lambda f: f.page == Page.HALO_DETAIL, "未打开主角光环角色详情",
         )
-        actual = detail.find(name, area=ui.HALO_DETAIL_NAME)
+        actual = detail.find(name, area=ui.halo_detail_name_area())
         actual = actual.text if actual else (
-            detail.value(ui.EMPLOYEE_NAME, ui.HALO_DETAIL_NAME) or detail.read_local(ui.HALO_DETAIL_NAME)
+            detail.value(ui.EMPLOYEE_NAME, ui.halo_detail_name_area()) or detail.read_local(ui.halo_detail_name_area())
         )
         matches = actual == name if actual and re.fullmatch(ui.EMPLOYEE_NAME, actual) else None
         self._close_halo_detail(detail)
@@ -4574,7 +4825,7 @@ class CurrencyWars:
 
         def settled_target(f):
             nonlocal previous_face
-            face = f.crop(ui.HALO_TARGET_FACE) if f.page == Page.HALO and f.halo_target_present() else None
+            face = f.crop(ui.halo_target_face_area()) if f.page == Page.HALO and f.halo_target_present() else None
             settled = face is not None and previous_face is not None and cv2.absdiff(face, previous_face).mean() <= 12
             previous_face = face
             return settled
@@ -4602,7 +4853,7 @@ class CurrencyWars:
             return ui.Label("候选角色", (positions[attempt % len(positions)], 355))
 
         def confirm(f):
-            return ui.point(f.find("确认选择", area=ui.EMPLOYEE_EVENT_CONFIRM)) or (1492, 598)
+            return ui.point(f.find("确认选择", area=ui.employee_event_confirm_area())) or (1492, 598)
 
         return self._choose_single(frame, option, confirm, advanced, "巡海游侠任命后未转场")
 
@@ -4787,7 +5038,7 @@ class CurrencyWars:
             return True
 
         def confirm(f):
-            return ui.point(f.find("确认选择", area=ui.EMPLOYEE_EVENT_CONFIRM)) or ui.SVAROG_CONFIRM_POINT
+            return ui.point(f.find("确认选择", area=ui.employee_event_confirm_area())) or ui.SVAROG_CONFIRM_POINT
 
         message = f"{event.value}点选并确认后未转场"
         for retry in (False, True):
@@ -4955,7 +5206,7 @@ class CurrencyWars:
         return updated
 
     def _close_halo_detail(self, frame):
-        return self._click_to(frame, lambda f: (1863, 65), lambda f: f.page == Page.HALO,
+        return self._click_to(frame, lambda f: ui.halo_detail_close_point(), lambda f: f.page == Page.HALO,
                               "未退出主角光环角色详情", seconds=8)
 
     def _dismiss_event_overlay(self, frame, close, advanced, message):
@@ -5095,7 +5346,7 @@ class CurrencyWars:
             return same_button(f) is None and (f.tea_button() is not None or f.tea_signature() != before)
 
         if button.text == "圆硬币咖啡" or dragon or meal:
-            had_back = frame.has("返回", area=(1115, 546, 1860, 870))
+            had_back = frame.has("返回", area=(900, 546, 1860, 870) if ui.mobile_ui() else (1115, 546, 1860, 870))
 
             def option(f, _):
                 target = same_button(f)
@@ -5103,6 +5354,11 @@ class CurrencyWars:
 
             def confirm(f):
                 _, y = same_button(f) or button.point
+                if ui.mobile_ui():
+                    # 手机端确认按钮在选项卡右缘画布 ≈(1595, y+88)（真机 1080p 实测），
+                    # PC 区域 (1630, y+30, 1858, y+113) 左界包不住，fallback 也会点到空白。
+                    label = f.find("确认", area=(1500, y + 55, 1700, y + 130))
+                    return ui.point(label) or (1595, y + 88)
                 label = f.find("确认", area=(1630, y + 30, 1858, y + 113))
                 return ui.point(label) or (1762, y + 72)
 
@@ -5120,10 +5376,10 @@ class CurrencyWars:
     def _record_match_result(self, frame):
         if frame.page != Page.MATCH_RESULT:
             return
-        win = frame.has(*ui.MATCH_WINS, area=ui.RESULT_TITLE) or (
+        win = frame.has(*ui.MATCH_WINS, area=frame.result_title()) or (
             self.mode == "normal" and frame.promoted_rank is not None
         )
-        loss = frame.has(*ui.MATCH_LOSSES, area=ui.RESULT_TITLE)
+        loss = frame.has(*ui.MATCH_LOSSES, area=frame.result_title())
         if win and loss:
             return
         if not (loss or win) or self._abandon_pending and not win:
@@ -5240,6 +5496,7 @@ class CurrencyWars:
             if advanced is not None:
                 return advanced
         log.warning(f"{self.last_result_stage or ''} {before.page.value}操作暂未完成，重新读取现场：{error}")
+        ui.dump_frame(before, "fail")
         # 已确认的姓名缓存保留，下次读盘仍逐格比对肖像，换过的卡会重新读取。
         self.deployment_moves = ()
         time.sleep(0.35)
@@ -5653,10 +5910,22 @@ class CurrencyWars:
     def get_reward(self, frame):
         """返回首页、奖励已处理时的积分与本次是否领取到奖励。"""
         if frame.page == Page.HOME:
-            frame = self._click_to(
-                frame, lambda f: ui.point(f.find("积分", area=ui.HOME_POINTS)),
-                lambda f: f.page == Page.WEEKLY, "未打开货币战争积分奖励", seconds=7, attempts=2,
-            )
+            def points_label(f):
+                label = f.find("积分", area=ui.HOME_POINTS)
+                if label is None and ui.mobile_ui():
+                    # 手机端首页底部排布与 PC 不同，固定区域找不到时退化为全屏找唯一「积分」。
+                    label = f.find("积分")
+                return ui.point(label)
+
+            try:
+                frame = self._click_to(
+                    frame, points_label,
+                    lambda f: f.page == Page.WEEKLY, "未打开货币战争积分奖励", seconds=7, attempts=2,
+                )
+            except (CurrencyWarsActionUnready, CurrencyWarsReceiptTimeout):
+                # 手机端首页「积分」入口位置未标定：留现场帧以便按设备形态补区域。
+                ui.dump_frame(self.frame, "weekly")
+                raise
         score = available = None
 
         def read_status(f):
@@ -5793,13 +6062,33 @@ class CurrencyWars:
         self._log_pending_reward(error)
         return frame, None, False
 
+    @staticmethod
+    def ensure_display_ready():
+        """ADB 后端必须用 1080p 虚拟屏。
+
+        720p 手机界面的阶段号（如 1-1）只有十几个像素高，OCR 读不出来，
+        节点推进判定会失效、任务停在开局节点。1080p 的画面与 PC 完全一致。
+        """
+        if get_control_backend(cfg) != "adb":
+            return
+        if get_ui_profile(cfg).name == "pc_1080":
+            return
+        raise CurrencyWarsError(
+            "货币战争需要 1080p 虚拟屏：请在“设置 → 高级设置”里把“虚拟屏分辨率”改成 1080p 后重试")
+
     def start(self, *, weekly=False, resume=False, loop=False):
         """开始或接管一局，或在同一个总时限内处理本周积分奖励。循环入口跨调用保留局号。"""
+        # 手机端币战的界面排布与 PC 不同（中间元素位置接近，两侧元素更贴边），
+        # 720p 与 1080p 都按同一套「以屏幕中心横向 1.2 倍展开」的比例换算，
+        # 差别只在 1080p 的画面更大、阶段号等小字能读出来。
+        self.ensure_display_ready()
+        ui.set_layout(get_control_backend(cfg) == "adb")
         configured = cfg.get_value("currencywars_strategy", strategy.DEFAULT_STRATEGY)
         try:
             selected = strategy.resolve_strategy(configured)
         except ValueError as exc:
             raise CurrencyWarsError(str(exc)) from exc
+        # ADB 的画面形态已在 ensure_display_ready 里收敛到 pc_1080，这里只拦截其余触屏形态。
         if get_ui_profile(cfg).name != "pc_1080":
             raise CurrencyWarsError("货币战争 S2 目前需要简体中文 PC 游戏界面")
         mode = cfg.currencywars_type

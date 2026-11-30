@@ -1,6 +1,7 @@
 
 """将 Automation 的鼠标接口映射到 Android 单指触摸。"""
 import math
+import time
 
 from module.automation.input_base import InputBase
 from module.config.platform import TouchProfileInputError
@@ -45,12 +46,21 @@ class AdbInput(InputBase):
     def secretly_write(self, text, interval=0.1):
         raise AdbError("text_unsupported", tr("ADB 设备端服务不支持文本输入，请在设备上手动输入"))
 
-    # Automation 的 touch_720 守卫会先拦截这些操作。
-    def mouse_scroll(self, count, direction=-1, pause=True):
-        raise TouchProfileInputError("mouse_scroll")
+    # 触屏没有键盘，但设备端能注入 BACK、ENTER、ESCAPE、DEL 四个系统键。
+    # 手机端游戏不处理 ESC（PC 专用键），而 Android 的返回键就是 BACK，语义同样是「关闭当前层、返回上一页」，
+    # 因此 esc 在这里落到 BACK；真正需要 ESCAPE 的调用方请显式传 "escape"。
+    _KEY_ALIASES = {"esc": "back"}
 
     def press_key(self, key, wait_time=0.2):
-        raise TouchProfileInputError("press_key")
+        name = str(key).strip()
+        delivered = self._controller.send_key(self._KEY_ALIASES.get(name.lower(), name))
+        if delivered is not False and wait_time > 0:
+            time.sleep(wait_time)
+        return delivered
+
+    # 触屏守卫会先拦截这些操作。
+    def mouse_scroll(self, count, direction=-1, pause=True):
+        raise TouchProfileInputError("mouse_scroll")
 
     def press_key_down(self, key):
         raise TouchProfileInputError("press_key_down")
@@ -59,7 +69,7 @@ class AdbInput(InputBase):
         raise TouchProfileInputError("press_key_up")
 
     def secretly_press_key(self, key, wait_time=0.2):
-        raise TouchProfileInputError("secretly_press_key")
+        return self.press_key(key, wait_time)
 
     def press_mouse(self, wait_time=0.2):
         raise TouchProfileInputError("press_mouse")

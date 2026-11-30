@@ -305,6 +305,15 @@
                 "actions_list": [
                     "auto.click_element((283 / 1920, 169 / 1080, 0, 0), 'crop')"
                 ]
+            },
+            {
+                "target_screen": "currency_wars_homepage",
+                "actions_list": [
+                    "auto.click_element('货币战争', 'text', None, 10, crop=(238 / 1920, 257 / 1080, 449 / 1920, 525 / 1080))",
+                    "time.sleep(1)",
+                    "auto.click_element('前往参与', 'text', None, 10, crop=(684 / 1920, 278 / 1080, 981 / 1920, 656 / 1080))",
+                    "time.sleep(2)"
+                ]
             }
         ]
     },
@@ -369,6 +378,20 @@
                 "target_screen": "menu",
                 "actions_list": [
                     "auto.click_element((1848 / 1920, 55 / 1080, 0, 0), 'crop')"
+                ]
+            }
+        ]
+    },
+    {
+        "name": "货币战争-主界面",
+        "id": "currency_wars_homepage",
+        "image_path": "./assets/touch_720/images/screen/currency_wars_homepage.png",
+        "actions": [
+            {
+                "target_screen": "guide5",
+                "actions_list": [
+                    "auto.click_element((1800 / 1920, 52 / 1080, 0, 0), 'crop')",
+                    "time.sleep(1)"
                 ]
             }
         ]

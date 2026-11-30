@@ -13,6 +13,7 @@ from app.common.icon import UiIcon
 from app.components.ascii_spin_box import AsciiSpinBox
 from app.tools import adb_service
 from module.config import cfg
+from module.config.platform import get_adb_resolution
 from module.game.adb_status import AdbRunStatus, read_adb_run_status
 from module.game.adb_transport import AdbError
 from module.localization import tr
@@ -778,6 +779,19 @@ class AdbAdvancedCard(ExpandSettingCard):
         self.typeComboBox.currentIndexChanged.connect(
             lambda index: cfg.set_value("adb_device_type", self.typeComboBox.itemData(index)))
 
+        self.resolutionCard = SettingCard(FIF.ZOOM, tr("虚拟屏分辨率"),
+                                          tr("1080p 的画面与电脑版完全一致，货币战争等复杂流程需要它；"
+                                             "720p 取帧更快。修改后在下次启动任务时生效"), self.view)
+        self.resolutionComboBox = ComboBox(self.resolutionCard)
+        for value in ("720p", "1080p"):
+            self.resolutionComboBox.addItem(value, userData=value)
+        current = self.resolutionComboBox.findData(get_adb_resolution(cfg))
+        self.resolutionComboBox.setCurrentIndex(max(current, 0))
+        self.resolutionCard.hBoxLayout.addWidget(self.resolutionComboBox, 0, Qt.AlignmentFlag.AlignRight)
+        self.resolutionCard.hBoxLayout.addSpacing(16)
+        self.resolutionComboBox.currentIndexChanged.connect(
+            lambda index: cfg.set_value("adb_resolution", self.resolutionComboBox.itemData(index)))
+
         self.tapCard = SettingCard(UiIcon.TAP, tr("点按时长（毫秒）"),
                                    tr("每次点击按住屏幕的时间，默认 50。点击经常没有反应时可以适当调大"), self.view)
         self.tapSpinBox = AsciiSpinBox(self.tapCard)
@@ -789,7 +803,7 @@ class AdbAdvancedCard(ExpandSettingCard):
         self.tapCard.hBoxLayout.addSpacing(16)
         self.tapSpinBox.valueChanged.connect(lambda value: cfg.set_value("adb_tap_ms", int(value)))
 
-        for card in (self.pathCard, self.serialCard, self.typeCard, self.tapCard):
+        for card in (self.pathCard, self.serialCard, self.typeCard, self.resolutionCard, self.tapCard):
             self.viewLayout.addWidget(card)
         self._adjustViewSize()
 

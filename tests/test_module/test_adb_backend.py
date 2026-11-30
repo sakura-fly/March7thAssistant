@@ -108,6 +108,8 @@ class FakeS1(socketserver.ThreadingTCPServer):
                 return {"error": {"code": "timeout"}}, b""
             return dict(seq=self.sequence, display_id=self.display_id, crop=[x, y, width, height],
                         encoding="rgb", timestamp_comparable=True, image_ns=self.image_ns), b"\x12\x34\x56" * (width * height)
+        if cmd == "screen_power":
+            return {}, b""
         assert cmd in ("shutdown", "stop_app")
         return {}, b""
 

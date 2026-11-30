@@ -6,6 +6,8 @@ import time
 
 from PIL import ImageDraw
 
+from module.config import cfg
+from module.config.platform import get_ui_profile
 from module.game.adb_ready import _load_template, _match, wait_for_game
 from module.game.adb_transport import AdbError, resolve_adb_path
 from module.localization import tr
@@ -13,6 +15,14 @@ from utils.pause import pause_ctl
 
 
 _UID_REGIONS = ((725, 0, 1279, 195), (0, 644, 540, 719), (980, 671, 1279, 719))
+
+
+def _uid_regions():
+    """UID 打码区域按当前画面尺寸等比换算（720p 基准）。"""
+    width, height = get_ui_profile(cfg).resolution
+    sx, sy = width / 1280, height / 720
+    return tuple((round(x1 * sx), round(y1 * sy), round(x2 * sx), round(y2 * sy))
+                 for x1, y1, x2, y2 in _UID_REGIONS)
 
 
 def _measure_frames(controller, seconds=3):
@@ -87,7 +97,7 @@ def run(controller):
         # 测速前的 HUD 坐标仍对应固定菜单按钮，点击后必须重新识别菜单。
         image = _confirm_menu(controller, name, point)
         draw = ImageDraw.Draw(image)
-        for region in _UID_REGIONS:
+        for region in _uid_regions():
             draw.rectangle(region, fill="black")
         output = Path("logs/screenshots") / f"adb-check-{datetime.now():%Y%m%d-%H%M%S-%f}.png"
         output.parent.mkdir(parents=True, exist_ok=True)

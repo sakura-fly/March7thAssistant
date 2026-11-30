@@ -261,13 +261,19 @@ def _can_deploy_to(board: Board, unit: Unit, zone: Zone) -> bool:
 
 
 def _guards_front(board: Board) -> bool:
-    """二星核心在前台，且寒鸦、星期日或刻律德菈在场时，前台不放与核心争位的输出。"""
+    """二星核心在前台，且寒鸦、星期日或刻律德菈在场时，前台不放与核心争位的输出。仅供商店判断是否补过渡位。"""
     field = {slot.unit.name for slot in board.field if slot.unit}
     return board.lineup is not None and board.core_ready and bool(field & {"寒鸦", "星期日", BACK_LEAD})
 
 
+def _core_holds_front(board: Board) -> bool:
+    """核心已在前台（不限星级）。那刻夏靠队友行动和连击叠军功，前台不安排第二个与它争位的输出。"""
+    return (board.lineup is not None and any(
+        slot.zone == "front" and slot.unit and slot.unit.name == board.core for slot in board.field))
+
+
 def _front_competitor(board: Board, unit: Unit) -> bool:
-    return (_guards_front(board) and unit.is_output and unit.name != board.core
+    return (_core_holds_front(board) and unit.is_output and unit.name != board.core
             and unit.name not in board.lineup.compatible_front and unit.name not in board.sustain | SPECIAL)
 
 
@@ -489,20 +495,42 @@ def stronger_bench_copy(board: Board, deployed: Slot, *, preserve_gear=True) -> 
     )
 
 
-def _front_lead_moves(board: Board, front: tuple[Slot, ...], spare: Slot | None) -> tuple[Move, ...]:
+def _front_lead_moves(board: Board, front: tuple[Slot, ...], spare: Slot | None,
+                      rear: tuple[Slot, ...] = (), candidates: tuple[Slot, ...] = ()) -> tuple[Move, ...]:
+    """那刻夏必须站前台首位才能最快叠军功。核心不在首位时按 前台其他格 > 备战席 > 后台 的顺序找它，
+    请上首位；首位被占就把占位者挪到备战席或后台空位。"""
     if board.lineup is None or not front:
         return ()
     first = front[0]
+    if first.blocked or (first.unit and first.unit.name == board.core):
+        return ()
     core = next((slot for slot in front[1:] if slot.unit and slot.unit.name == board.core), None)
+    if core is not None:
+        # 核心已在前台其他格：三步交换，保持前台人数不减。
+        if not can_move(board, core, _empty(first)):
+            return ()
+        if not first.occupied:
+            return ((core, first),)
+        if (spare is None or first.unit is None or not can_move(board, first, spare)
+                or not _can_deploy_to(board, first.unit, "front")):
+            return ()
+        stored = replace(spare, occupied=True, unit=first.unit)
+        return ((first, spare), (core, _empty(first)), (stored, _empty(core)))
+    # 核心尚未上场：备战席或后台，两步把它换到首位。
+    core = next((slot for slot in candidates if slot.unit.name == board.core), None)
+    if core is None:
+        core = next((slot for slot in rear if slot.unit and slot.unit.name == board.core), None)
     if core is None or not can_move(board, core, _empty(first)):
         return ()
     if not first.occupied:
         return ((core, first),)
-    if (spare is None or first.unit is None or not can_move(board, first, spare)
-            or not _can_deploy_to(board, first.unit, "front")):
+    if first.unit is None or not _can_deploy_to(board, first.unit, "front"):
         return ()
-    stored = replace(spare, occupied=True, unit=first.unit)
-    return ((first, spare), (core, _empty(first)), (stored, _empty(core)))
+    landing = spare if spare is not None and spare != core and can_move(board, first, spare) else None
+    if landing is None:
+        landing = next((slot for slot in rear if not slot.occupied and not slot.blocked and slot != core
+                        and can_move(board, first, slot)), None)
+    return ((first, landing), (core, _empty(first))) if landing is not None else ()
 
 
 def _back_lead_moves(board: Board, rear: tuple[Slot, ...], spare: Slot | None,
@@ -571,7 +599,7 @@ def deployment(board: Board, *, overflow=False) -> tuple[Move, ...]:
             if incoming := stronger_bench_copy(board, deployed):
                 if can_move(board, deployed, spare, replacing_same_name=True):
                     return ((deployed, spare), (incoming, _empty(deployed)))
-    if not overflow and (positioning := _front_lead_moves(board, front, spare)):
+    if not overflow and (positioning := _front_lead_moves(board, front, spare, rear, candidates)):
         return positioning
     if board.lineup and not overflow and board.used == board.capacity and spare is not None and front:
         main = next((s for s in candidates if s.unit.name == board.core), None)
@@ -881,6 +909,9 @@ def _high_purchase(board: Board, offers: tuple[Offer, ...], experience_price: in
     if expand and (_valuable_expansion(board) or _quality_pressure(board) < 3):
         economy = max(economy, level_budget)
     holds = sum(slot.zone == "bench" and slot.unit is not None and not slot.blocked for slot in board.slots)
+    # 一张核心都没有时全场强度都靠它，商店只买核心（外加前台无输出时的一个保底输出），
+    # 其余辅助一律暂缓：实测前期连买 7 张刻律德菈把金币和备战位占满，反而刷不出核心。
+    core_missing = not urgent and not _owned(board, board.core)
     choices = []
     for offer in offers:
         name = offer.name
@@ -903,6 +934,13 @@ def _high_purchase(board: Board, offers: tuple[Offer, ...], experience_price: in
             continue
         preferred = name in preferences
         unit = _potential_offer(board, offer)
+        if core_missing and name != board.core:
+            # 前台一个输出都没有时留一个过渡输出撑伤害，其余全力留给核心。
+            keeps_damage = (not board.front_output_count and offer.front
+                            and _can_deploy_to(board, unit, "front"))
+            if not keeps_damage:
+                skip(offer, "优先抽核心，暂缓其他角色")
+                continue
         if offer.stars > 1 and offer.stars > best_star and can_deploy and (name == board.core or preferred):
             value = 139 if name == board.core else 105
         elif copies:
@@ -1056,6 +1094,7 @@ def _high_refresh(board: Board, price: int, refreshes: int, experience_price: in
     if final and not any(_merge_ready(copies) or not copies for _, copies in needed):
         return False
     core_missing_quality = any(name == board.core for name, _ in needed)
+    no_core_at_all = not urgent and not _owned(board, board.core)
     late_critical = plane == 3 and urgent and pressure >= 2
     limit = 4 if plane >= 2 or node >= 5 else 3
     if final:
@@ -1065,8 +1104,9 @@ def _high_refresh(board: Board, price: int, refreshes: int, experience_price: in
     elif urgent or core_missing_quality and node >= 5:
         limit = 6
     if board.lineup.combo_goal and not urgent and not _owned(board, board.core):
-        # 一张核心都没有时搜牌命中率低，每节点最多刷两次，省下的钱先升人口。
-        limit = min(limit, 2)
+        # 没有核心就打不出连击叠层，整局强度全靠它。优先抽出那刻夏：给了和有核心时同级的刷新预算，
+        # 不能因为省金币升人口而 halve 到 2 次——实测手机端整局只刷到 5 次，一次都没遇到核心。
+        limit = max(limit, 6)
     if refreshes >= limit:
         return False
     if price == 0:
@@ -1084,7 +1124,8 @@ def _high_refresh(board: Board, price: int, refreshes: int, experience_price: in
     immediate_merge = any(_merge_ready(copies) and any(s.zone != "bench" for s in copies)
                           for _, copies in needed)
     if expand is not None and board.gold >= expand and (pressure < 3 or _valuable_expansion(board)):
-        if not (late_critical and immediate_merge):
+        # 核心都没抽到时优先把钱留给刷新，升人口往后排。
+        if not (no_core_at_all or late_critical and immediate_merge):
             reserve = max(reserve, expand)
     return board.gold >= price + reserve
 
