@@ -67,6 +67,7 @@
 * 不要修改或覆盖原有语言内容
 * 不要在代码中硬编码其他语言字符串
 * 完整的文案读写约定、目录工具与新增语言步骤**详见 [I18N.md](I18N.md)**
+* 修改桌面帮助文档前，请参阅[桌面帮助的写法](I18N.md#桌面帮助的写法)，了解设置路径按钮、提示框、问答和版本卡片的 Markdown 格式。
 
 ---
 
@@ -122,6 +123,10 @@
 运行测试：`uv run pytest`。UI 测试默认不会在桌面弹出窗口，仍使用原生 Qt 后端执行布局、绘制和事件处理。
 
 需要目视检查界面或调试窗口焦点时，使用 `uv run pytest --show-ui`；也可指定文件，例如 `uv run pytest tests/test_app/test_update_dialog.py --show-ui`。
+
+会新建真实主窗口的测试带有 `full_window` 标记，单个就要几秒。改动不涉及主窗口时，可以先用 `uv run pytest -m "not full_window"` 跑其余部分。
+
+CI 会设置 `PYTHONWARNDEFAULTENCODING=1`，读写文本时漏写 `encoding` 会直接报错：中文 Windows 默认按 GBK 读写，CI 的英文 Windows 默认按 cp1252，同一段代码在两边结果不同。想在本机提前发现，在 PowerShell 里先执行 `$env:PYTHONWARNDEFAULTENCODING=1`，再运行测试。
 
 ---
 

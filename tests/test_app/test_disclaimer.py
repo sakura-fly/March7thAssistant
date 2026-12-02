@@ -64,7 +64,7 @@ def test_dialog_failure_logs_and_exits(marker_root, ui):
 
 
 def test_marker_failure_keeps_running_and_tells_user(marker_root, ui):
-    marker_dir(marker_root).write_text("")  # 同名文件占位，makedirs 必然失败
+    marker_dir(marker_root).write_text("", encoding="utf-8")  # 同名文件占位，makedirs 必然失败
     window = MagicMock()
     owner = MagicMock(window=MagicMock(return_value=window))
 
@@ -85,6 +85,19 @@ def test_config_failure_keeps_running_and_tells_user(marker_root, ui):
 
     assert "PermissionError: denied" in ui.info_bar.error.call_args.kwargs["content"]
     assert "Traceback" in ui.log.error.call_args.args[0]
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_unused_config_saves_pending_with_confirmation_once(marker_root, ui, fails):
+    ui.cfg.config = {"game_path": "auto.exe"}
+    ui.cfg._account_defaults = {}
+    if fails:
+        ui.cfg.set_values.side_effect = PermissionError("denied")
+    disclaimer_module.disclaimer(MagicMock())
+    ui.cfg.set_values.assert_called_once_with({AUTO_UPDATE_KEY: True, "setup_wizard_pending": True})
+    ui.cfg.set_value.assert_not_called()
+    assert (marker_dir(marker_root) / "disclaimer").exists() != fails
+    assert ui.info_bar.error.called == fails
 
 
 def test_disclaimer_runs_before_background_threads():

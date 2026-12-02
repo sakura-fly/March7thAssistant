@@ -83,6 +83,7 @@ class TestLaunchApplicationEnvironment:
         for key in qt_keys:
             monkeypatch.setenv(key, "updater-qt-path")
         monkeypatch.setenv("MARCH7TH_START_MINIMIZED_TO_TRAY", "1")
+        monkeypatch.setenv("M7A_SESSION_LAYOUT", "previous process")
         original_env = os.environ.copy()
         engine = self._engine()
         effects = [OSError("detached launch failed"), Mock()] if fallback else None
@@ -91,7 +92,7 @@ class TestLaunchApplicationEnvironment:
 
         assert popen.call_count == (2 if fallback else 1)
         expected_env = original_env.copy()
-        for key in (*qt_keys, "MARCH7TH_CONFIG_READONLY"):
+        for key in (*qt_keys, "MARCH7TH_CONFIG_READONLY", "M7A_SESSION_LAYOUT"):
             expected_env.pop(key, None)
         expected_env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
         for call in popen.call_args_list:
@@ -153,7 +154,7 @@ print(json.dumps({"readonly": module.Config._readonly,
 """
         result = subprocess.run([sys.executable, "-c", script, str(root)],
                                 cwd=tmp_path, env=env, capture_output=True,
-                                text=True, check=True, timeout=30)
+                                text=True, encoding="utf-8", errors="replace", check=True, timeout=30)
         assert json.loads(result.stdout) == {
             "readonly": not application, "memory": False, "disk": not application,
         }

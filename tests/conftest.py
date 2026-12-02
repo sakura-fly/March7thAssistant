@@ -1,3 +1,4 @@
+import os
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -6,6 +7,28 @@ import pytest
 
 # 确保项目根目录在 Python 路径中
 sys.path.insert(0, str(Path(__file__).parent.parent))
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_configure(config):
+    # Several modules import cfg and open log files during collection, before tmp_path fixtures run.
+    from utils import paths
+    if not os.environ.get("M7A_DATA_DIR") and not os.environ.get(paths.SESSION_ENV):
+        data = config._tmp_path_factory.mktemp("userdata")
+        patch = pytest.MonkeyPatch()
+        layout = paths.select(Path.cwd(), data)
+        patch.setattr(paths, "_layout", layout)
+        patch.setenv(paths.SESSION_ENV, layout.serialize())  # Child processes need the same isolated data.
+        config.add_cleanup(patch.undo)
+
+
+@pytest.fixture
+def isolated_layout(tmp_path, monkeypatch):
+    """Give one test its own desktop installation and userdata, independent of cwd."""
+    from utils import paths
+    layout = paths.select(tmp_path)
+    monkeypatch.setattr(paths, "_layout", layout)
+    return layout
 
 
 @pytest.fixture(scope="session")
@@ -19,6 +42,11 @@ def compiled_locales():
         for lang in LOCALES:
             compile_po(lang, root)
         yield root
+
+
+def pytest_report_header(config):
+    if not sys.flags.warn_default_encoding:
+        return "提示：未设置 PYTHONWARNDEFAULTENCODING=1，漏写 encoding 的文件读写在本机不会报错，CI 上会（见 CONTRIBUTING.md）"
 
 
 def pytest_addoption(parser):
