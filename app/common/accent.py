@@ -3,14 +3,14 @@ from PySide6.QtGui import QColor
 from qfluentwidgets import qconfig, themeColor
 from qfluentwidgets.common.style_sheet import getStyleSheet, styleSheetManager
 
-
-MARCH7TH_PINK = '#f18cb9'
-EVERNIGHT_RED = "#ba3032"
+from .design_tokens import EVERNIGHT_RED, MARCH7TH_PINK
 
 
-def set_accent_color(color):
+def set_accent_color(color, *, refresh_styles=True):
     """Change the accent without repolishing unchanged parent style sheets."""
     qconfig.set(qconfig.themeColor, QColor(color), save=False)
+    if not refresh_styles:
+        return
     for widget, source in list(styleSheetManager.items()):
         try:
             if widget.visibleRegion().isNull():

@@ -249,8 +249,8 @@ def error_guide(code, state=None):
     if code == "adb_not_found" and sys.platform == "win32":
         return tr("在“Android 设备”中下载 adb，或在“高级设置”里选择已有的 adb。")
     guides = {
-        "adb_not_found": tr("安装 Android Platform-Tools 并把它加入 PATH，或在“高级设置”里指定 adb 的位置。"
-                            "装有 MuMu 等模拟器时会自动使用模拟器自带的 adb。"),
+        "adb_not_found": tr("安装 Android Platform-Tools 并把它加入 PATH，或在“高级设置”里指定 adb 的位置，"
+                            "也可以选模拟器自带的 adb。"),
         "adb_download_failed": tr("请检查网络连接是否正常"),
         "adb_install_failed": tr("请检查日志后重试"),
         "adb_server_restarted": tr("电脑上还有另一个版本的 adb（常见于模拟器和手机助手）在抢占服务端。"
@@ -292,7 +292,7 @@ def error_guide(code, state=None):
         "ui_profile": tr("请在本页把设备后端重新选择为“Android 设备（ADB）”。"),
         "tap_duration": tr("请在“高级设置”里把点按时长改为 1 到 10000 毫秒之间的整数。"),
     }
-    return guides.get(code) or tr("请按提示处理后重试。仍然失败时，把日志页的内容发给开发者。")
+    return guides.get(code) or tr("请按提示处理后重试。仍然失败时，把运行页的日志发给开发者。")
 
 
 # ---------- 环境检查 ----------

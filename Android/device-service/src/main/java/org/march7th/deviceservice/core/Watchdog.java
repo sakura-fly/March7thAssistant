@@ -2,6 +2,7 @@ package org.march7th.deviceservice.core;
 
 import android.os.SystemClock;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 import org.march7th.deviceservice.protocol.FrameSequencer;
@@ -23,6 +24,8 @@ final class Watchdog {
         String packageName;
         /** 游戏主 Activity 的完整类名，可由后续成功的同包 launch 补齐。 */
         volatile String mainActivity;
+        /** 同一个 App 的其他正常页面，例如云游戏大厅和串流页。登录 SDK 不在其中。 */
+        final java.util.Set<String> mainActivities = new java.util.HashSet<>();
         /** 目标屏；-1 表示跟随当前的虚拟屏。 */
         int displayId = -1;
         int intervalMs = 500;
@@ -37,6 +40,8 @@ final class Watchdog {
         String inspector = TaskInspector.AUTO;
         /** 任务移回后、以及目标屏停止出帧时，是否自动把焦点切到目标屏。 */
         boolean autoFocus;
+        /** 新客户端在任务线程内共用焦点恢复，保留旧客户端的 auto_focus 协议。 */
+        boolean focusRecovery;
         /** 游戏进程退出后是否自动在目标屏重新启动。 */
         boolean relaunch;
         int maxRelaunches = 2;
@@ -55,6 +60,19 @@ final class Watchdog {
                     config.mainActivity = expandActivity(config.packageName, activity);
                 }
             }
+            if (request.has("main_activities")) {
+                JSONArray activities = request.optJSONArray("main_activities");
+                if (activities == null || activities.length() > 16 || config.mainActivity == null) {
+                    throw new CommandException(Protocol.E_BAD_REQUEST, "main_activities needs main_activity and an array of at most 16 activities");
+                }
+                for (int i = 0; i < activities.length(); i++) {
+                    Object value = activities.opt(i);
+                    if (!(value instanceof String) || !((String) value).matches("[A-Za-z0-9_.$]+")) {
+                        throw new CommandException(Protocol.E_BAD_REQUEST, "invalid main activity");
+                    }
+                    config.mainActivities.add(expandActivity(config.packageName, (String) value));
+                }
+            }
             if (request.has("display_id")) {
                 config.displayId = JsonIntegers.id(request.opt("display_id"), "display_id", Integer.MAX_VALUE);
             }
@@ -67,6 +85,7 @@ final class Watchdog {
             config.stallMs = clamp(request.optInt("stall_ms", 10000), 0, 600000);
             config.inspector = request.optString("inspector", TaskInspector.AUTO);
             config.autoFocus = request.optBoolean("auto_focus", false);
+            config.focusRecovery = request.optBoolean("focus_recovery", false);
             config.relaunch = request.optBoolean("relaunch", false);
             config.maxRelaunches = clamp(request.optInt("max_relaunches", 2), 0, 10);
             if (config.relaunch) {
@@ -207,7 +226,8 @@ final class Watchdog {
     private int settled;
     private int moveAttempts;
     private boolean moveGaveUp;
-    private PendingFrame pendingFrame;
+    private volatile PendingFrame pendingFrame;
+    private volatile long focusMoveGeneration;
     private long mainOnTargetSince = -1;
     private boolean stalled;
     private boolean everRunning;
@@ -280,6 +300,34 @@ final class Watchdog {
         }
     }
 
+    /** 恢复使用新任务栈和电源状态，不能仅依赖上一轮看门狗快照。 */
+    String focusRecoveryProblem(int displayId, int taskId) throws Exception {
+        if (!running) return "stopped";
+        if (config.mainActivity == null) return "main_activity_unknown";
+        if (displayId <= 0 || displayId != targetDisplay() || displayId != host.currentDisplayId()) return "display_changed";
+        StackEntry current = findGame(platform.stacks());
+        if (current == null || current.displayId != displayId || current.taskIdOf(config.packageName) != taskId) return "task_changed";
+        if (!isMain(current)) return "sdk_window";
+        if (!current.visible) return "task_not_visible";
+        int currentPid;
+        synchronized (stateLock) { currentPid = pid; }
+        if (currentPid <= 0 || !config.packageName.equals(platform.processName(currentPid))) return "game_exited";
+        if (!platform.interactive() || platform.keyguardLocked()) return "device_unavailable";
+        return running ? null : "stopped";
+    }
+
+    boolean emulatorAutoFocus() { return config.autoFocus; }
+
+    long focusMoveGeneration() { return focusMoveGeneration; }
+
+    boolean needsMoveFocus(int displayId, int taskId) {
+        PendingFrame pending = pendingFrame;
+        if (pending == null || pending.task.displayId != displayId
+                || pending.task.taskIdOf(config.packageName) != taskId) return false;
+        FrameSequencer.Frame frame = host.latestFrame(displayId);
+        return frame == null || !(frame.timestampComparable ? frame.isAfter(pending.afterNs) : frame.seq > pending.afterSeq);
+    }
+
     JSONObject describe() throws JSONException {
         JSONObject json = new JSONObject();
         synchronized (stateLock) {
@@ -289,6 +337,7 @@ final class Watchdog {
             json.put("target_display_id", targetDisplay());
             json.put("inspector", platform.inspectorMode());
             json.put("auto_focus", config.autoFocus);
+            json.put("focus_recovery", config.focusRecovery);
             json.put("pid", pid);
             json.put("interactive", interactive);
             json.put("keyguard_locked", keyguardLocked);
@@ -378,7 +427,7 @@ final class Watchdog {
         String mainActivity = config.mainActivity;
         return mainActivity != null && entry.topActivity != null
                 && entry.topActivity.startsWith(config.packageName + "/")
-                && mainActivity.equals(entry.topActivityClass());
+                && (mainActivity.equals(entry.topActivityClass()) || config.mainActivities.contains(entry.topActivityClass()));
     }
 
     private boolean isSdkWindow(StackEntry entry) {
@@ -540,6 +589,7 @@ final class Watchdog {
                 "task_id", moved.taskIdOf(config.packageName), "target_display_id", target));
         if (target == host.currentDisplayId()) {
             pendingFrame = new PendingFrame(moved, attempt, startedAt, deadline, arrivalSeq, arrivalNs);
+            focusMoveGeneration++;
             requestFocus(moved, target, "move_back");
             checkMoveFrame(moved, target, platform.interactive() && !platform.keyguardLocked());
         } else {
@@ -621,6 +671,11 @@ final class Watchdog {
         try {
             // 移动任务或发送事件期间可能锁屏，注入前重新读电源状态。
             if (!platform.interactive() || platform.keyguardLocked()) {
+                return;
+            }
+            if (config.focusRecovery) {
+                emit("focus_recovery_needed", fields("display_id", target, "task_id", current.taskIdOf(config.packageName),
+                        "reason", reason, "move_generation", focusMoveGeneration));
                 return;
             }
             boolean delivered = host.focusDisplay(target);

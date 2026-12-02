@@ -21,6 +21,41 @@ public class WatchdogTest {
     private static final int TARGET = 42;
 
     @Test
+    public void multipleMainActivitiesAllowCloudLobbyAndStreamButKeepLoginBlocked() throws Exception {
+        Watchdog.Config config = Watchdog.Config.fromJson(new JSONObject()
+                .put("package", PACKAGE).put("main_activity", ".Main").put("display_id", TARGET)
+                .put("main_activities", new org.json.JSONArray().put(".Main").put(".Stream")));
+        Fixture platform = new Fixture();
+        Watchdog dog = new Watchdog(config, platform, platform);
+        for (String activity : new String[]{".Main", ".Stream", ".Main"}) {
+            platform.setTask(TARGET, PACKAGE + "/" + activity);
+            dog.poll();
+            dog.checkInput(TARGET, true);
+            assertTrue(dog.describe().isNull("sdk_window"));
+            assertEquals(null, dog.focusRecoveryProblem(TARGET, 17));
+        }
+        platform.setTask(TARGET, SDK);
+        dog.poll();
+        assertEquals(Protocol.E_SDK_WINDOW_ACTIVE,
+                assertThrows(CommandException.class, () -> dog.checkInput(TARGET, true)).code);
+        platform.now += config.manualTimeoutMs + 1;
+        dog.poll();
+        assertTrue(platform.events.contains("manual_action_required"));
+    }
+
+    @Test
+    public void rejectsInvalidAdditionalMainActivities() throws Exception {
+        for (Object value : new Object[]{".Main", new org.json.JSONArray().put(7),
+                new org.json.JSONArray().put("other.package/.Main")}) {
+            JSONObject request = new JSONObject().put("package", PACKAGE).put("main_activity", MAIN)
+                    .put("main_activities", value);
+            assertThrows(CommandException.class, () -> Watchdog.Config.fromJson(request));
+        }
+        assertThrows(CommandException.class, () -> Watchdog.Config.fromJson(new JSONObject()
+                .put("package", PACKAGE).put("main_activities", new org.json.JSONArray().put(".Stream"))));
+    }
+
+    @Test
     public void launchGuardReadsLiveTaskEvenWhenTheLastPollSawNone() throws Exception {
         Fixture platform = new Fixture();
         Watchdog.Config config = config();
@@ -53,6 +88,30 @@ public class WatchdogTest {
         assertTrue(platform.events.indexOf("focus_requested") < platform.events.indexOf("move_back_succeeded"));
         assertEquals(2, platform.details("move_back_succeeded").getLong("first_frame_seq"));
         assertEquals("timestamp", platform.details("move_back_succeeded").getString("frame_boundary"));
+    }
+
+    @Test
+    public void newClientsReceiveMoveAndStallTriggersWithoutADuplicateLegacyInjection() throws Exception {
+        Fixture platform = new Fixture();
+        platform.setTask(0, PACKAGE + "/.Main");
+        platform.publishFrame();
+        Watchdog.Config config = config();
+        config.focusRecovery = true;
+        Watchdog dog = new Watchdog(config, platform, platform);
+        dog.poll();
+        dog.poll();
+        assertEquals(0, platform.focusCalls);
+        assertEquals("move_back", platform.details("focus_recovery_needed").getString("reason"));
+        assertTrue(dog.needsMoveFocus(TARGET, 17));
+        assertEquals(1, dog.focusMoveGeneration());
+        platform.now += config.stallMs + 1;
+        dog.poll();
+        assertEquals(0, platform.focusCalls);
+        assertEquals(2, platform.events.stream().filter("focus_recovery_needed"::equals).count());
+        platform.publishFrame();
+        dog.poll();
+        assertFalse(dog.needsMoveFocus(TARGET, 17));
+        assertTrue(platform.events.contains("move_back_succeeded"));
     }
 
     @Test
@@ -212,6 +271,34 @@ public class WatchdogTest {
         assertEquals(1, platform.focusCalls);
         dog.poll();
         assertTrue(platform.events.contains("frames_resumed"));
+    }
+
+    @Test
+    public void focusRecoveryUsesLiveTaskAndPowerStateForBothDeviceTypes() throws Exception {
+        Fixture platform = new Fixture();
+        platform.setTask(TARGET, PACKAGE + "/.Main");
+        Watchdog.Config config = config();
+        config.autoFocus = false;
+        Watchdog dog = new Watchdog(config, platform, platform);
+        dog.poll();
+        assertEquals(null, dog.focusRecoveryProblem(TARGET, 17));
+        platform.setTask(0, PACKAGE + "/.Main");
+        assertEquals("task_changed", dog.focusRecoveryProblem(TARGET, 17));
+        platform.setTask(TARGET, SDK);
+        assertEquals("sdk_window", dog.focusRecoveryProblem(TARGET, 17));
+        platform.setTask(TARGET, PACKAGE + "/.Main");
+        platform.locked = true;
+        assertEquals("device_unavailable", dog.focusRecoveryProblem(TARGET, 17));
+        platform.locked = false;
+        platform.awake = false;
+        assertEquals("device_unavailable", dog.focusRecoveryProblem(TARGET, 17));
+        platform.awake = true;
+        config.autoFocus = true;
+        assertEquals(null, dog.focusRecoveryProblem(TARGET, 17));
+        config.autoFocus = false;
+        dog.stop();
+        assertEquals("stopped", dog.focusRecoveryProblem(TARGET, 17));
+        assertEquals(0, platform.focusCalls);
     }
 
     private static Watchdog.Config config() {
