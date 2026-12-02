@@ -30,6 +30,7 @@ _REMOTE_DIR = "/data/local/tmp"
 _IDLE_SECONDS = 8
 _SHUTDOWN_TIMEOUT_SECONDS = 9
 _START_TIMEOUT_SECONDS = 10
+_WAKE_TIMEOUT_SECONDS = 5
 _BUSY_TIMEOUT_SECONDS = _IDLE_SECONDS + _SHUTDOWN_TIMEOUT_SECONDS
 _BUSY_RETRY_SECONDS = 0.4
 _NETWORK_SERIAL = re.compile(r"(?:\[[^\]]+\]|[^:\s]+):\d{1,5}")
@@ -46,6 +47,44 @@ class AdbError(RuntimeError):
         # 应答结构有效，但截图数据本身不可用时仍可继续从当前会话取帧。
         self.frame_only = frame_only
         super().__init__(message)
+
+
+@dataclass(frozen=True)
+class AdbGameClient:
+    package: str
+    title: str
+    launch_activity: str
+    main_activities: tuple[str, ...]
+    cloud: bool = False
+
+    @property
+    def component(self):
+        return f"{self.package}/{self.launch_activity}"
+
+    def is_main_component(self, component):
+        if not isinstance(component, str):
+            return False
+        package, _, activity = component.partition("/")
+        if activity.startswith("."):
+            activity = package + activity
+        return package == self.package and activity in self.main_activities
+
+
+_GAME_CLIENTS = {
+    "cn": AdbGameClient(GAME_PACKAGE, "《崩坏：星穹铁道》国服", "com.mihoyo.combosdk.ComboSDKActivity",
+                        ("com.mihoyo.combosdk.ComboSDKActivity",)),
+    "cloud": AdbGameClient("com.miHoYo.cloudgames.hkrpg", "《云·星穹铁道》国服",
+                           "com.mihoyo.cloudgame.ui.SplashActivity",
+                           ("com.mihoyo.cloudgame.main.MiHoYoCloudMainActivity",
+                            "com.mihoyo.gamecloud.playcenter.main.MainActivity"), cloud=True),
+}
+
+
+def get_adb_game_client(config) -> AdbGameClient:
+    name = getattr(config, "adb_game_client", None) or "cn"
+    if not isinstance(name, str) or name not in _GAME_CLIENTS:
+        raise AdbError("game_client", tr("adb_game_client 必须为 cn（国服原生 App）或 cloud（国服云·星穹铁道 App）"))
+    return _GAME_CLIENTS[name]
 
 
 def disconnected(detail: str | None = None):
@@ -251,6 +290,7 @@ def check_adb_environment(config=None) -> AdbEnvironment:
 
 
 def _probe_environment(adb: Adb, config) -> AdbEnvironment:
+    client = get_adb_game_client(config)
     serial = str(config.adb_serial or "").strip()
     devices = adb.devices()
     device = next((item for item in devices if item.serial == serial), None)
@@ -296,9 +336,9 @@ def _probe_environment(adb: Adb, config) -> AdbEnvironment:
         raise AdbError("display_size", tr("无法读取 Android display 0 的分辨率"))
     width, height = map(int, sizes[-1])
     # pm path 未安装时返回 1。列出匹配的包则在两种情况下都能读到状态。
-    packages = adb.shell(f"pm list packages {GAME_PACKAGE}").splitlines()
+    packages = adb.shell(f"pm list packages {client.package}").splitlines()
     return AdbEnvironment(adb.path, device, int(sdk), values.get("ro.build.version.release", ""),
-                          device_type, (width, height), f"package:{GAME_PACKAGE}" in packages, virtual_auto_focus)
+                          device_type, (width, height), f"package:{client.package}" in packages, virtual_auto_focus)
 
 
 class ServiceClient:
@@ -442,6 +482,10 @@ class AdbService:
         self.port = int(port)
         self.client = ServiceClient(self.port, self.token)
         check_service_hello(self.client.hello)
+        self._keep_awake()
+        self._wake_device()
+
+    def _keep_awake(self):
         if "keep_awake" not in self.client.hello.get("features", ()):
             log.warning("ADB 设备端 JAR 不支持运行保活，请更新或重新构建 JAR")
             return
@@ -453,6 +497,42 @@ class AdbService:
             log.warning(f"未能请求 Android 保持唤醒：{error}")
         else:
             log.info("已请求 Android 在 ADB 会话期间保持唤醒")
+
+    def _wake_device(self):
+        """桌面 ADB 在启动游戏前唤醒已休眠的系统；保活本身只能重置息屏计时。"""
+        from module.automation.input_base import begin_input_dispatch, input_deadline
+        from utils.pause import pause_ctl
+
+        deadline = time.monotonic() + _WAKE_TIMEOUT_SECONDS
+        if input_deadline.get() is not None:
+            deadline = min(deadline, input_deadline.get())
+        requested = False
+        while (remaining := deadline - time.monotonic()) > 0:
+            pause_ctl.check_stop()
+            status, _ = self.request("status", timeout=min(2, remaining))
+            pause_ctl.check_stop()
+            if time.monotonic() >= deadline:
+                break
+            power = status.get("power")
+            interactive = power.get("interactive") if isinstance(power, dict) else None
+            if interactive is True:
+                if requested:
+                    log.info("Android 设备已唤醒")
+                return
+            if not requested:
+                log.info("正在请求唤醒 Android 设备")
+                pause_ctl.check_stop()
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not begin_input_dispatch(time.monotonic()):
+                    break
+                # WAKEUP 已亮屏时无副作用，不能用会再次息屏的 POWER 切换键。
+                self.adb.shell("input keyevent KEYCODE_WAKEUP", timeout=min(2, remaining))
+                requested = True
+            elif interactive is not False:
+                log.warning("无法读取 Android 唤醒状态，已发送唤醒指令，继续按游戏画面确认")
+                return
+            time.sleep(min(0.1, max(0, deadline - time.monotonic())))
+        raise AdbError("wake_timeout", tr("未能唤醒 Android 设备，请检查设备电源状态后重试"))
 
     def _launch_process(self, command: str, name: str) -> int:
         started = time.monotonic()
@@ -477,8 +557,8 @@ class AdbService:
     def request(self, cmd, **params):
         return self.client.request(cmd, **params)
 
-    def is_game_running(self):
-        return bool(self.adb.shell(f"pidof {GAME_PACKAGE} || true"))
+    def is_game_running(self, package=GAME_PACKAGE):
+        return bool(self.adb.shell(f"pidof {package} || true"))
 
     def _wait_for_exit(self, pid: int):
         deadline = time.monotonic() + _SHUTDOWN_TIMEOUT_SECONDS

@@ -1,10 +1,13 @@
-from copy import deepcopy
 import json
-from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from app.tools.warp_import import prepare_import, save_import, WarpImportError, normalize
+from module.gacha.records import WarpImportError, normalize, plan_account, publish, read_bytes, unchanged
+
+
+def prepare_import(source, target, mode="merge"):
+    incoming = normalize(json.loads(source.read_bytes()))
+    return plan_account(incoming, target, read_bytes(target), mode)
 
 
 def data(ids=(1, 2), uid='100000001'):
@@ -28,7 +31,7 @@ def test_merge_and_exact_backup(files):
     before = target.read_bytes()
     plan = prepare_import(source, target)
     assert (plan.existing_count, plan.incoming_count, plan.added_count, plan.duplicate_count) == (2, 2, 1, 1)
-    backup = save_import(plan)
+    backup = publish(plan)
     assert backup.read_bytes() == before
     assert [r['id'] for r in json.loads(target.read_bytes())['list']] == ['1', '2', '3']
     assert not list(target.parent.glob('*.tmp'))
@@ -39,7 +42,7 @@ def test_first_import_and_repeat(tmp_path):
     target = tmp_path / 'warp.json'
     plan = prepare_import(source, target)
     assert plan.duplicate_count == 1
-    assert save_import(plan) is None
+    assert publish(plan) is None
     assert prepare_import(source, target).added_count == 0
 
 
@@ -81,12 +84,40 @@ def test_multiple_or_empty_accounts(accounts):
     lambda d: d['list'][0].update(uid='200000002'),
     lambda d: d['list'][0].update(gacha_type='999'),
     lambda d: d['list'][0].update(time='invalid'),
-    lambda d: d['list'][0].pop('name'),
+    lambda d: d['list'][0].pop('time'),
 ])
 def test_invalid_records(mutation):
     sample = data(); mutation(sample)
     with pytest.raises(WarpImportError):
         normalize(sample)
+
+
+def test_records_may_lack_optional_fields(tmp_path):
+    # SRGF and UIGF make these optional; before v2026.11.15 such imports were saved as null.
+    old = data((1, 2, 3))
+    old['list'][0].update(name=None, item_type=None, rank_type=None)
+    for key in ('name', 'item_type', 'rank_type'):
+        old['list'][1].pop(key)
+    with pytest.raises(WarpImportError, match=r'\(rank_type, id=1\)'):
+        normalize(old, complete=True)
+    rows = normalize(old)['list']
+    assert [(r['name'], r['item_type'], r['rank_type']) for r in rows[:2]] == [('', '', '')] * 2
+    assert rows[2] == data((3,))['list'][0]
+    target = put(tmp_path / 'warp.json', old)
+    publish(prepare_import(put(tmp_path / 'import.json', data((1, 4))), target))
+    merged = {r['id']: r for r in json.loads(target.read_bytes())['list']}
+    assert merged['1'] == data((1,))['list'][0] and merged['2']['rank_type'] == '' and '4' in merged
+    # Importing the incomplete file again keeps the values already filled in.
+    publish(prepare_import(put(tmp_path / 'import.json', old), target))
+    assert json.loads(target.read_bytes())['list'][0] == data((1,))['list'][0]
+
+
+@pytest.mark.parametrize('key', ['id', 'gacha_type', 'time'])
+def test_records_still_need_id_pool_and_time(key):
+    old = data()
+    old['list'][0][key] = None
+    with pytest.raises(WarpImportError, match=rf'\({key}, '):
+        normalize(old)
 
 
 def test_conflicting_id(files):
@@ -103,7 +134,7 @@ def test_changed_after_preview(files):
     put(target, data((4,)))
     before = target.read_bytes()
     with pytest.raises(WarpImportError, match='发生变化'):
-        save_import(plan)
+        publish(plan)
     assert target.read_bytes() == before
 
 
@@ -111,9 +142,9 @@ def test_changed_after_preview(files):
 def test_failed_write_keeps_original(files, operation):
     source, target = files
     plan = prepare_import(source, target)
-    with patch('app.tools.warp_import.os.' + operation, side_effect=OSError('disk error')):
+    with patch('module.gacha.records.os.' + operation, side_effect=OSError('disk error')):
         with pytest.raises(OSError):
-            save_import(plan)
+            publish(plan)
     assert target.read_bytes() == plan.original
     assert not list(target.parent.glob('*.tmp'))
 
@@ -129,16 +160,14 @@ def test_bad_existing_file_never_overwritten(files):
 def test_mutation_before_replace(files):
     source, target = files
     plan = prepare_import(source, target)
-    import app.tools.warp_import as module
-    check = module._unchanged
     calls = []
     def concurrent(plan):
         calls.append(1)
         if len(calls) == 2:
             put(target, data((99,)))
-        check(plan)
-    with patch.object(module, '_unchanged', concurrent), pytest.raises(WarpImportError):
-        save_import(plan)
+        unchanged(plan)
+    with pytest.raises(WarpImportError):
+        publish(plan, check=concurrent)
     assert json.loads(target.read_bytes())['list'][0]['id'] == '99'
 
 
@@ -147,7 +176,7 @@ def test_explicit_replace_keeps_exact_backup(files):
     before = target.read_bytes()
     plan = prepare_import(source, target, mode='replace')
     assert plan.mode == 'replace' and plan.removed_count == 1
-    backup = save_import(plan)
+    backup = publish(plan)
     assert backup.read_bytes() == before
     assert [r['id'] for r in json.loads(target.read_bytes())['list']] == ['2', '3']
 
@@ -159,7 +188,7 @@ def test_replace_allows_conflict_and_locale_change(files):
     incoming['info']['region_time_zone'] = -5
     put(source, incoming)
     plan = prepare_import(source, target, mode='replace')
-    save_import(plan)
+    publish(plan)
     assert json.loads(target.read_bytes()) == incoming
 
 
@@ -169,7 +198,7 @@ def test_explicit_replace_can_change_single_account(files):
     put(source, data(uid='100000002'))
     plan = prepare_import(source, target, mode='replace')
     assert plan.existing_uid == '100000001'
-    backup = save_import(plan)
+    backup = publish(plan)
     assert backup.read_bytes() == before
     assert json.loads(target.read_bytes())['info']['uid'] == '100000002'
 
@@ -177,9 +206,9 @@ def test_explicit_replace_can_change_single_account(files):
 def test_replace_write_failure_preserves_original(files):
     source, target = files
     plan = prepare_import(source, target, mode='replace')
-    with patch('app.tools.warp_import.os.replace', side_effect=OSError('locked')):
+    with patch('module.gacha.records.os.replace', side_effect=OSError('locked')):
         with pytest.raises(OSError):
-            save_import(plan)
+            publish(plan)
     assert target.read_bytes() == plan.original
     assert next(target.parent.glob('*.bak')).read_bytes() == plan.original
 
@@ -195,6 +224,6 @@ def test_replace_unreadable_file_backups_raw_bytes(files):
     target.write_bytes(b'{broken')
     plan = prepare_import(source, target, mode='replace')
     assert plan.existing_unreadable
-    backup = save_import(plan)
+    backup = publish(plan)
     assert backup.read_bytes() == b'{broken'
     assert len(json.loads(target.read_bytes())['list']) == 2

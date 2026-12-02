@@ -16,10 +16,12 @@ from unittest.mock import Mock
 from PIL import Image, ImageDraw
 import pytest
 
+from module.automation.input_base import observe_input_dispatch
 from module.game import adb as backend
 from module.game import adb_ready
 from module.game import adb_transport as transport
 from tasks.game import adb_check
+from utils import paths
 from utils.pause import RunStopRequested, pause_ctl
 
 
@@ -66,6 +68,8 @@ class FakeS1(socketserver.ThreadingTCPServer):
         self.drop_command = None
         self.ignore_boundary = False
         self.hello_versions = []
+        self.interactive = True
+        self.launch_interactive = []
 
     def event(self, name, **details):
         self.events.append(dict(event=name, event_seq=len(self.events) + 1, **details))
@@ -87,16 +91,17 @@ class FakeS1(socketserver.ThreadingTCPServer):
             self.display_id = header["display_id"]
             return {}, b""
         if cmd == "launch":
+            self.launch_interactive.append(self.interactive)
             target = self.display_id if self.launch_display_id is None else self.launch_display_id
             self.event("task_display_changed", to=target)
             return {}, b""
         if cmd == "events":
             return dict(events=self.events[header["after"]:], event_seq=len(self.events)), b""
         if cmd == "status":
-            return dict(watchdog=dict(pid=12, task={
+            return dict(power=dict(interactive=self.interactive, keyguard_locked=False), watchdog=dict(pid=12, task={
                 "display_id": self.display_id, "visible": self.task_visible, "top_activity": self.top_activity,
             })), b""
-        if cmd in ("tap", "swipe", "touch"):
+        if cmd in ("tap", "swipe", "touch", "clipboard"):
             if self.target_mismatch:
                 return {"error": {"code": "inject_failed", "message": "target UID mismatch"}}, b""
             return dict(delivered=True, seq=self.sequence + 1, input_ns=500), b""
@@ -154,6 +159,9 @@ class FakeAdb(transport.Adb):
         self.start_busy = False
         self.busy_launches_remaining = 0
         self.launch_attempts = 0
+        self.wake_inputs = []
+        self.wake_effective = True
+        self.packages = {transport.GAME_PACKAGE}
 
     def devices(self):
         return self.devices_found
@@ -177,13 +185,18 @@ class FakeAdb(transport.Adb):
         raise AssertionError(args)
 
     def shell(self, command, **kwargs):
+        if command == "input keyevent KEYCODE_WAKEUP":
+            self.wake_inputs.append(command)
+            if self.wake_effective:
+                self.service.interactive = True
+            return ""
         if command.startswith("echo "):
             return "\n".join((f"ro.build.version.sdk={self.sdk}", f"ro.build.version.release={self.sdk - 19}",
                               f"ro.product.cpu.abilist={self.abis}", "ro.kernel.qemu=", "ro.boot.qemu="))
         if command == "wm size":
             return f"Physical size: {self.display_size}"
         if command.startswith("pm list packages"):
-            return f"package:{transport.GAME_PACKAGE}"
+            return "\n".join(f"package:{name}" for name in self.packages if command.split()[-1] in name)
         if command.startswith(("if [ -f ", "mv ", "rm -f ", "pidof ")):
             return ""
         if command == "dumpsys -t 2 window displays":
@@ -239,6 +252,79 @@ def adb(s1, monkeypatch, tmp_path):
         yield controller, fake_adb
     finally:
         controller.close()
+
+
+@pytest.mark.parametrize("client_name", ["cn", "cloud"])
+def test_selected_android_app_owns_probe_launch_status_and_stop(adb, s1, monkeypatch, client_name):
+    controller, fake = adb
+    controller.cfg.adb_game_client = client_name
+    client = transport.get_adb_game_client(controller.cfg)
+    fake.packages = {client.package}
+    s1.features.append("multiple_main_activities")
+    shell = Mock(wraps=fake.shell)
+    monkeypatch.setattr(fake, "shell", shell)
+
+    controller.start_game_process()
+    assert controller._environment.game_installed
+    dog = next(request for request in s1.requests if request["cmd"] == "watchdog")
+    assert dog["package"] == client.package
+    assert dog["main_activity"] == client.main_activities[0]
+    if client.cloud:
+        assert dog["main_activities"] == list(client.main_activities)
+    else:
+        assert "main_activities" not in dog
+    assert next(request for request in s1.requests if request["cmd"] == "launch")["component"] == client.component
+    controller.cfg.adb_game_client = "cn" if client.cloud else "cloud"
+    assert controller.game_client is client
+    controller.is_game_running()
+    shell.assert_called_with(f"pidof {client.package} || true")
+    controller.stop_game()
+    assert next(request for request in s1.requests if request["cmd"] == "stop_app")["package"] == client.package
+
+
+@pytest.mark.parametrize("name", ["bili", "global", "unknown", 7, ["cn"]])
+def test_unsupported_android_clients_are_rejected_before_service_launch(adb, s1, name):
+    controller, _ = adb
+    controller.cfg.adb_game_client = name
+    with pytest.raises(transport.AdbError) as error:
+        controller.start_game_process()
+    assert error.value.code == "game_client"
+    assert not s1.requests
+
+
+def test_cloud_app_checks_the_selected_package_and_service_capability(adb, s1):
+    controller, fake = adb
+    controller.cfg.adb_game_client = "cloud"
+    with pytest.raises(transport.AdbError, match="云·星穹铁道") as error:
+        controller.start_game_process()
+    assert error.value.code == "game_not_installed"
+    assert all(request["cmd"] != "launch" for request in s1.requests)
+    controller.close()
+    fake.packages = {"com.miHoYo.cloudgames.hkrpg"}
+    with pytest.raises(transport.AdbError) as error:
+        controller.start_game_process()
+    assert error.value.code == "service_version"
+    assert all(request["cmd"] != "launch" for request in s1.requests)
+
+
+@pytest.mark.parametrize("activity", ["com.mihoyo.cloudgame.main.MiHoYoCloudMainActivity",
+                                     "com.mihoyo.gamecloud.playcenter.main.MainActivity"])
+def test_cloud_emulator_focus_accepts_both_app_pages_and_rejects_login(adb, s1, activity):
+    controller, fake = adb
+    controller.cfg.adb_device_type = "emulator"
+    controller.cfg.adb_game_client = "cloud"
+    fake.packages = {"com.miHoYo.cloudgames.hkrpg"}
+    fake.sdk = 34
+    fake.display_size = "1280x720"
+    fake.image = Image.new("RGB", transport.RESOLUTION, "white")
+    s1.features.append("multiple_main_activities")
+    s1.top_activity = f"com.miHoYo.cloudgames.hkrpg/{activity}"
+    fake.focus_output = f"  Display: mDisplayId=0\n  mCurrentFocus=Window{{123abc u0 {s1.top_activity}}}"
+    controller.start_game_process()
+    assert controller.capture_frame()
+    assert controller.get_input_handler().mouse_click(20, 30)
+    s1.top_activity = "com.miHoYo.cloudgames.hkrpg/com.miHoYo.sdk.platform.SdkActivity"
+    assert not controller.get_input_handler().mouse_click(20, 30)
 
 
 def test_authentication_and_protocol(s1):
@@ -389,12 +475,98 @@ def test_connect_negotiates_keep_awake_before_launch(adb, s1, monkeypatch, scena
     assert controller.start_game_process()
     assert controller.start_game_process()
     requests = [r["cmd"] for r in s1.requests]
-    assert requests[:2] == ["hello", "create_display" if scenario == "old_jar" else "keep_awake"]
+    assert requests[:2] == ["hello", "status" if scenario == "old_jar" else "keep_awake"]
     assert requests.count("keep_awake") == (0 if scenario == "old_jar" else 1)
     if scenario != "old_jar":
         assert s1.requests[1]["on"] is True
         assert requests.index("keep_awake") < requests.index("create_display") < requests.index("launch")
     assert log.warning.call_count == (0 if scenario == "supported" else 1)
+
+
+@pytest.mark.parametrize("asleep", [False, True])
+def test_desktop_adb_wakes_sleeping_device_before_display_and_launch(adb, s1, asleep):
+    controller, fake = adb
+    s1.interactive = not asleep
+    assert controller.start_game_process()
+    assert s1.launch_interactive == [True]
+    assert len(fake.wake_inputs) == int(asleep)
+    requests = [r["cmd"] for r in s1.requests]
+    assert requests.index("status") < requests.index("create_display") < requests.index("launch")
+
+
+def test_desktop_adb_waits_for_late_wake_receipt_without_repeating_wake(adb, s1, monkeypatch):
+    controller, fake = adb
+    s1.interactive = False
+    reply = s1.reply
+    late = 2
+
+    def delayed(request):
+        nonlocal late
+        header, data = reply(request)
+        if request["cmd"] == "status" and fake.wake_inputs and late:
+            late -= 1
+            header["power"]["interactive"] = False
+        return header, data
+
+    monkeypatch.setattr(s1, "reply", delayed)
+    assert controller.start_game_process()
+    assert late == 0 and len(fake.wake_inputs) == 1
+    assert s1.launch_interactive == [True]
+
+
+def test_desktop_adb_reports_persistent_sleep_without_launching_game(adb, s1, monkeypatch):
+    controller, fake = adb
+    s1.interactive = False
+    fake.wake_effective = False
+    monkeypatch.setattr(transport, "_WAKE_TIMEOUT_SECONDS", 0.05, raising=False)
+    with pytest.raises(transport.AdbError) as error:
+        controller.start_game_process()
+    assert error.value.code == "wake_timeout"
+    assert len(fake.wake_inputs) == 1
+    assert not s1.launch_interactive and not fake.forwarding
+
+
+@pytest.mark.parametrize("after_status", [False, True])
+def test_desktop_adb_stop_before_wake_does_not_send_input_or_launch(adb, s1, monkeypatch, after_status):
+    controller, fake = adb
+    s1.interactive = False
+    monkeypatch.setattr(pause_ctl, "check_stop", Mock(side_effect=[None, RunStopRequested] if after_status else RunStopRequested))
+    with pytest.raises(RunStopRequested):
+        controller.start_game_process()
+    assert not fake.wake_inputs and not s1.launch_interactive
+    assert not fake.forwarding
+
+
+def test_desktop_adb_wake_budget_expiring_during_status_lookup_sends_no_input(monkeypatch):
+    service = transport.AdbService(Mock())
+    now = 100.0
+
+    def status(*args, **kwargs):
+        nonlocal now
+        now += 6
+        return {"power": {"interactive": False}}, b""
+
+    service.request = Mock(side_effect=status)
+    monkeypatch.setattr(transport, "time", SimpleNamespace(monotonic=lambda: now))
+    with pytest.raises(transport.AdbError) as error:
+        service._wake_device()
+    assert error.value.code == "wake_timeout"
+    service.adb.shell.assert_not_called()
+
+
+def test_desktop_adb_unknown_power_state_requests_wake_once_and_uses_game_confirmation(adb, s1, monkeypatch):
+    controller, fake = adb
+    reply = s1.reply
+
+    def unavailable(request):
+        header, data = reply(request)
+        if request["cmd"] == "status":
+            header["power"] = {"error": "not available"}
+        return header, data
+
+    monkeypatch.setattr(s1, "reply", unavailable)
+    assert controller.start_game_process()
+    assert len(fake.wake_inputs) == 1
 
 
 def test_crop_and_strict_sequence_after_input(adb, s1):
@@ -473,6 +645,32 @@ def test_touch_mapping_and_release(adb, s1):
     assert [r["hold_end_ms"] for r in commands[-2:]] == [0, 200]
 
 
+def test_device_clipboard_preserves_unicode_and_input_boundaries(adb, s1):
+    controller, _ = adb
+    controller.start_game_process()
+    sent = []
+    with observe_input_dispatch(sent.append, deadline=0):
+        assert controller.copy("SR8888") is False
+    assert not sent
+    assert not any(r["cmd"] == "clipboard" for r in s1.requests)
+    with observe_input_dispatch(sent.append):
+        assert controller.copy("兑换码SR8888")
+    assert len(sent) == 1
+    request = next(r for r in s1.requests if r["cmd"] == "clipboard")
+    assert request["display_id"] == 42
+    assert request["text"] == "兑换码SR8888"
+    assert controller._input_ns == 500
+
+
+def test_device_clipboard_honors_user_stop(adb, s1, monkeypatch):
+    controller, _ = adb
+    controller.start_game_process()
+    monkeypatch.setattr(pause_ctl, "check_stop", Mock(side_effect=RunStopRequested))
+    with pytest.raises(RunStopRequested):
+        controller.copy("SR8888")
+    assert not any(r["cmd"] == "clipboard" for r in s1.requests)
+
+
 def test_disconnect_aborts_without_replaying_input_and_next_run_reconnects(adb, s1):
     controller, fake = adb
     controller.start_game_process()
@@ -490,6 +688,29 @@ def test_disconnect_aborts_without_replaying_input_and_next_run_reconnects(adb, 
     controller.start_game_process()
     assert controller.capture_frame()
     assert sum(request["cmd"] == "tap" for request in s1.requests) == 1
+
+
+@pytest.mark.parametrize("state", ["blocked", "delivered", "reply-lost"])
+def test_input_observer_distinguishes_rejected_and_dispatched_taps(adb, s1, state):
+    controller, _ = adb
+    controller.start_game_process()
+    inputs = controller.get_input_handler()
+    assert inputs.reports_dispatch is True
+    if state == "blocked":
+        s1.event("task_display_changed", to=0)
+        s1.event("sdk_window_shown", display_id=0)
+        controller.get_runtime_status()
+    elif state == "reply-lost":
+        s1.drop_command = "tap"
+    dispatched = []
+    with observe_input_dispatch(dispatched.append):
+        if state == "reply-lost":
+            with pytest.raises(transport.AdbError):
+                inputs.mouse_click(38, 59)
+        else:
+            assert inputs.mouse_click(38, 59) is (state == "delivered")
+    assert len(dispatched) == int(state != "blocked")
+    assert sum(request["cmd"] == "tap" for request in s1.requests) == int(state != "blocked")
 
 
 def test_watchdog_blocks_input_until_recovered_and_stops_on_manual_login(adb, s1):
@@ -511,8 +732,9 @@ def test_watchdog_blocks_input_until_recovered_and_stops_on_manual_login(adb, s1
 
     s1.event("manual_action_required", display_id=0)
     assert controller.get_runtime_status().error_code == "manual_action_required"
-    with pytest.raises(transport.AdbError, match="手动登录"):
+    with pytest.raises(transport.AdbError) as error:
         controller.capture_frame()
+    assert error.value.code == "manual_action_required"
 
 
 def test_emulator_network_address_uses_display_zero_and_checks_actual_orientation(adb, s1):
@@ -581,7 +803,7 @@ def emulator_screencap(adb, monkeypatch):
     return controller, adb_output
 
 
-def test_adb_check_uses_display_zero_physical_id_after_move_back(emulator_screencap, s1, monkeypatch, tmp_path):
+def test_adb_check_uses_display_zero_physical_id_after_move_back(emulator_screencap, s1, monkeypatch, isolated_layout):
     controller, adb_output = emulator_screencap
     primary_id = "4619827259835644673"
     explicit_capture = (*_SCREEN_CAP, "-d", primary_id)
@@ -622,13 +844,11 @@ def test_adb_check_uses_display_zero_physical_id_after_move_back(emulator_screen
     for module in (adb_ready, adb_check):
         monkeypatch.setattr(module, "_load_template", lambda name: name)
         monkeypatch.setattr(module, "_match", match)
-    monkeypatch.chdir(tmp_path)
-
     assert adb_check.run(controller) is True
     assert [call.args[0] for call in adb_output.call_args_list] == [_SCREEN_CAP, _DISPLAY_LIST] + [explicit_capture] * 3
     touch_targets = [request["display_id"] for request in s1.requests if request["cmd"] == "tap"]
     assert touch_targets == [0]
-    screenshot, = (tmp_path / "logs" / "screenshots").glob("adb-check-*.png")
+    screenshot, = Path(paths.error_screenshots_dir()).glob("adb-check-*.png")
     with Image.open(screenshot) as frame:
         assert frame.getpixel((0, 0)) == menu_color
 
@@ -737,8 +957,9 @@ def test_windows_adb_resolution_prefers_existing_tools(monkeypatch, tmp_path):
     pending = transport.managed_adb_directory() / ".download-test" / "platform-tools" / "adb.exe"
     pending.parent.mkdir(parents=True)
     pending.touch()
-    with pytest.raises(transport.AdbError, match="未找到 adb"):
+    with pytest.raises(transport.AdbError) as error:
         transport.resolve_adb_path()
+    assert error.value.code == "adb_not_found"
 
     cached.parent.mkdir()
     cached.touch()
@@ -802,7 +1023,8 @@ def test_review_emulator_refuses_touch_without_game_foreground(adb, s1, conditio
     assert inputs.mouse_click(38, 59) is False
     assert inputs.mouse_down(38, 59) is False
     assert inputs.mouse_drag(38, 59, 80, 110) is False
-    assert not {"tap", "touch", "swipe"}.intersection(request["cmd"] for request in s1.requests)
+    assert controller.copy("SR8888") is False
+    assert not {"tap", "touch", "swipe", "clipboard"}.intersection(request["cmd"] for request in s1.requests)
 
 
 def test_review_emulator_releases_held_touch_after_backgrounding(adb, s1):

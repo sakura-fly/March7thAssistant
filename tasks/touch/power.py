@@ -8,17 +8,24 @@ from PIL import Image
 
 from module.automation import auto
 from module.automation.automation import screenshot_retry_timeout
-from module.automation.input_base import input_deadline, input_deadline_reached, limit_input_deadline
+from module.automation.input_base import (
+    input_deadline, input_deadline_reached, limit_input_deadline, observe_input_dispatch,
+)
 from module.config import cfg
+from module.connection_values import build_target_supported
+from module.overview.plan import echo_day_due
+from module.overview.readings import save_reading
 from module.game.adb_transport import AdbError
 from module.localization import get_raw_instance_names, tr
 from module.logger import log
+from module.ocr import ocr
 from module.screen import screen
 from tasks.base.list_drag import changed_ratio, drag_list
-from tasks.base.task_steps import GameRecoveryError
+from tasks.base.task_steps import FATAL_GAME_ERRORS, GameRecoveryError
 from tasks.power.instance import Instance, TeamPresetUnavailable
 from tasks.power.battle import battle_speed_visible, ensure_double_speed
 from tasks.power.policy import (
+    remaining_plan,
     BATTLE_TIMEOUT, ENTRY_TIMEOUT, DEFEAT_RETRIES, CAVERN, CRIMSON_CALYX, ECHO, GOLDEN_CALYX,
     INSTANCE_LIMITS, ORNAMENT, STAGNANT_SHADOW, BattleDefeat, InstanceTeamUnavailable, PowerError, RelicBagFull,
     SupportDemand, batch_limit, normalize as _normalize,
@@ -55,12 +62,14 @@ CHALLENGE = (1392 / 1920, 950 / 1080, 461 / 1920, 76 / 1080)
 START_CHALLENGE = (1410 / 1920, 946 / 1080, 420 / 1920, 80 / 1080)
 MENU_TEAM = (1120 / 1920, 389 / 1080, 645 / 1920, 633 / 1080)
 BATTLE_CONTROLS = (1665 / 1920, 30 / 1080, 210 / 1920, 63 / 1080)
+ACTION_TYPES = frozenset(("单攻", "群攻", "扩散", "弹射", "强化", "妨害", "回复", "治疗", "防御", "支援", "召唤"))
 RESULT_TITLE = (754 / 1920, 109 / 1080, 411 / 1920, 253 / 1080)
 REPEAT = (1180 / 1920, 911 / 1080, 290 / 1920, 74 / 1080)
 EXIT = (414 / 1920, 906 / 1080, 1075 / 1920, 87 / 1080)
 DIALOG = (259 / 1920, 226 / 1080, 1399 / 1920, 505 / 1080)
 SUPPLEMENT_CANCEL = (474 / 1920, 740 / 1080, 450 / 1920, 79 / 1080)
 TRANSIENT_FRAME_ERRORS = ("frame_clock_unavailable", "frame_timeout")
+DEFEAT_TITLES = ("挑战失败", "战斗失败")
 
 
 def _read_number(crop, parse, error):
@@ -68,7 +77,9 @@ def _read_number(crop, parse, error):
 
 
 def read_power(crop=POWER_VALUE):
-    return _read_number(crop, parse_power, "未能确认当前开拓力")
+    value = _read_number(crop, parse_power, "未能确认当前开拓力")
+    save_reading(cfg, "overview_power", value)
+    return value
 
 
 def _read_echo_rewards():
@@ -190,8 +201,13 @@ def _click_instance_entry(instance_type, name):
 def _enter_instance(instance_type, name):
     _click_instance_entry(instance_type, name)
     instance_screen, _, _ = INSTANCES[instance_type]
+    title = get_raw_instance_names()[instance_type][name] if instance_type == CRIMSON_CALYX else name
+    crop = ORNAMENT_TITLE if instance_type == ORNAMENT else INSTANCE_TITLE
+
     def ready():
-        if screen.check_screen(instance_screen):
+        # 与桌面版一致，直接用副本名称确认进入，避开左上标题的动态背景。
+        if auto.find_element(title, "text", include=True, crop=crop):
+            screen.current_screen = instance_screen
             return True
         if auto.find_element(("是否传送", "是否切换", "不再弹出"), "text", include=True, crop=DIALOG):
             _click_text("确认", DIALOG_CONFIRM)
@@ -199,11 +215,6 @@ def _enter_instance(instance_type, name):
 
     if not wait_until(ready, ENTRY_TIMEOUT, 0.6):
         raise PowerError(f"未能进入指定副本 {name}")
-    title = get_raw_instance_names()[instance_type][name] if instance_type == CRIMSON_CALYX else name
-    crop = ORNAMENT_TITLE if instance_type == ORNAMENT else INSTANCE_TITLE
-    if not auto.find_element(title, "text", include=True, crop=crop,
-                             max_retries=6, retry_delay=0.3):
-        raise PowerError(f"未确认进入指定副本 {name}")
 
 
 def _reenter_instance(instance_type, name):
@@ -423,6 +434,43 @@ def _exit_result(instance_screen):
     return screen.current_screen
 
 
+def _exit_defeat(instance_screen):
+    """战败页可能先显示点击继续，退出后保留战败结果交给上层处理。"""
+    deadline = time.monotonic() + 30
+    attempts = 0
+    next_attempt = 0.0
+    with limit_input_deadline(deadline):
+        while not input_deadline_reached(time.monotonic()):
+            pause_ctl.check_stop()
+            try:
+                for target in ("main", instance_screen, "guide3"):
+                    if screen.check_screen(target):
+                        if target != "main":
+                            screen.change_to("main", max_recursion=0)
+                        return
+                if attempts < 3 and time.monotonic() >= next_attempt:
+                    point = auto.find_element("退出关卡", "text", crop=EXIT)
+                    if not point:
+                        # 桌面版同样兼容点击战败标题关闭结果页。只对新画面确认的战败页操作。
+                        point = auto.find_element(DEFEAT_TITLES, "text", crop=RESULT_TITLE)
+                    pause_ctl.check_stop()
+                    if input_deadline_reached(time.monotonic()):
+                        break
+                    if point:
+                        attempts += 1
+                        # 输入回执缺失也先等转场，不立即改点或重发。
+                        auto.click_element_with_pos(point)
+                        next_attempt = time.monotonic() + 5
+            except FATAL_GAME_ERRORS as error:
+                if not isinstance(error, AdbError) or error.code not in TRANSIENT_FRAME_ERRORS:
+                    raise
+                log.warning(f"暂时无法确认战败退出画面，等待恢复：{error}")
+            except Exception as error:
+                log.warning(f"暂时无法确认战败退出画面，等待恢复：{error}")
+            time.sleep(0.5)
+    raise PowerError("已确认战败，未能返回可操作界面")
+
+
 def classify_auto_button(pixels, glyph):
     """同一枚半透明图标的金色和灰色状态，用图标内外的色差判断。"""
     red, green, blue = np.moveaxis(pixels.astype(np.int16), -1, 0)
@@ -437,11 +485,51 @@ def classify_auto_button(pixels, glyph):
     return None
 
 
-def _observe_battle(glyph, *, allow_team, check_popups, awaiting_repeat_transition=False):
+def _manual_turn_snapshot():
+    """同一帧内确认手动指令，并保留行动条和敌方血条用于核对进度。"""
+    frame, _, _ = auto.take_screenshot()
+    commands = frame.crop((1000, 485, 1250, 660))
+    lines = ocr.recognize_multi_lines(np.asarray(commands)) or []
+    basic = skill = False
+    for box, (text, score) in lines:
+        if text.strip() not in ACTION_TYPES or score < 0.85:
+            continue
+        x, y = np.mean(box, axis=0)
+        basic |= 10 <= x <= 125 and 125 <= y <= 175
+        skill |= 130 <= x <= 250 and 25 <= y <= 115
+    if basic and skill:
+        return _battle_progress(frame)
+    return None
+
+
+def _battle_progress(frame):
+    # 头像和血条底色会闪光，只比较白色行动值及血条实心部分。
+    queue = np.asarray(frame.crop((98, 130, 120, 440)), dtype=np.int16)
+    white = (queue.min(axis=-1) > 220) & (np.ptp(queue, axis=-1) < 20)
+    values = np.concatenate([white[y:y + 16].ravel() for y in range(0, 295, 49)])
+    health = np.asarray(frame.crop((430, 62, 843, 69)), dtype=np.int16)
+    red, green, blue = np.moveaxis(health, -1, 0)
+    filled = ((red >= 150) & (red - green >= 50) & (red - blue >= 50)).mean(axis=0) >= 0.5
+    # 百分比数字覆盖了血条中段，不能当成血量变化。
+    filled[150:245] = False
+    return values, filled
+
+
+def _same_turn(before, after):
+    return (np.mean(before[0] != after[0]) <= 0.004
+            and np.count_nonzero(before[1] != after[1]) <= 3)
+
+
+def _turn_progress_snapshot():
+    frame, _, _ = auto.take_screenshot(crop=(0, 0, 850 / 1280, 500 / 720))
+    return _battle_progress(frame)
+
+
+def _observe_battle(glyph, *, allow_team, check_popups):
     if auto.find_element(f"{IMAGES}/victory.png", "image", 0.88, crop=RESULT_TITLE):
         return "victory", None
     if check_popups:
-        if auto.find_element(("挑战失败", "战斗失败"), "text", crop=RESULT_TITLE):
+        if auto.find_element(DEFEAT_TITLES, "text", crop=RESULT_TITLE):
             return "defeat", None
         _check_popup()
     if auto.find_element(f"{IMAGES}/pause.png", "image", 0.86, crop=BATTLE_CONTROLS):
@@ -450,8 +538,18 @@ def _observe_battle(glyph, *, allow_team, check_popups, awaiting_repeat_transiti
         return "battle", classify_auto_button(pixels, glyph)
     if allow_team and auto.find_element("开始挑战", "text", crop=START_CHALLENGE):
         return "team", None
-    if awaiting_repeat_transition and battle_speed_visible(auto):
-        return "battle", None
+    try:
+        speed_visible = battle_speed_visible(auto)
+    except FATAL_GAME_ERRORS:
+        raise
+    except Exception as error:
+        log.debug(f"暂时无法识别战斗倍速控件：{error}")
+        speed_visible = False
+    if speed_visible:
+        # 暂停图标也会被背景影响；倍速控件可以独立确认战斗 HUD。
+        auto.take_screenshot(crop=BATTLE_CONTROLS)
+        pixels = np.asarray(auto.screenshot.convert("RGB"))[7:32, 18:59]
+        return "battle", classify_auto_button(pixels, glyph)
     return None, None
 
 
@@ -467,16 +565,61 @@ def _wait_battle(*, repeated=False, instance_screen="calyx", verify_team=False):
     confirmed_auto = False
     auto_clicks = 0
     off_frames = 0
+    manual_frames = 0
+    manual_reference = None
+    manual_since = 0.0
     team_retries = 0
     next_team_click = time.monotonic() + 3
     next_auto_click = 0.0
+    next_manual_check = time.monotonic() + 3
     next_popup_check = 0.0
     frame_error_since = None
+
+    def auto_sent(sent_at):
+        nonlocal auto_clicks, next_auto_click, next_manual_check
+        auto_clicks += 1
+        # 投递成功并不等于按钮已切换。给动画和迟到的回执留出时间。
+        next_auto_click = sent_at + 5
+        next_manual_check = next_auto_click
+
     while time.monotonic() < deadline:
+        pause_ctl.checkpoint()
         check_popups = time.monotonic() >= next_popup_check
+        manual_off = False
         try:
-            state, status = _observe_battle(glyph, allow_team=not saw_battle and instance_screen != "ornament",
-                                            check_popups=check_popups, awaiting_repeat_transition=not left_result)
+            with limit_input_deadline(deadline), screenshot_retry_timeout(min(3, max(0, deadline - time.monotonic()))):
+                state, status = _observe_battle(glyph, allow_team=not saw_battle and instance_screen != "ornament",
+                                                check_popups=check_popups)
+                if manual_reference is not None and state in (None, "battle") and status is not True:
+                    # 两次 OCR 之间也核对进度，避免连续行动恰好在采样时回到相似画面。
+                    if not _same_turn(manual_reference, _turn_progress_snapshot()):
+                        manual_reference = None
+                        manual_frames = 0
+                if (detect_auto and state in (None, "battle") and status is not True
+                        and (status is None or confirmed_auto or auto_clicks) and time.monotonic() >= next_manual_check):
+                    try:
+                        manual = _manual_turn_snapshot()
+                    except FATAL_GAME_ERRORS:
+                        raise
+                    except Exception as error:
+                        log.debug(f"暂时无法核对手动战斗指令：{error}")
+                        manual = None
+                    now = time.monotonic()
+                    if manual is not None:
+                        if manual_reference is None or not _same_turn(manual_reference, manual):
+                            manual_reference = manual
+                            manual_since = now
+                            manual_frames = 0
+                        manual_frames += 1
+                        state = "battle"
+                        manual_off = manual_frames >= 3 and now - manual_since >= 6
+                    else:
+                        manual_reference = None
+                        manual_frames = 0
+                    next_manual_check = now + 3
+                elif status is True or state not in (None, "battle"):
+                    manual_reference = None
+                    manual_frames = 0
         except AdbError as error:
             if error.code not in TRANSIENT_FRAME_ERRORS:
                 raise
@@ -487,9 +630,14 @@ def _wait_battle(*, repeated=False, instance_screen="calyx", verify_team=False):
             if now - frame_error_since >= 15:
                 raise
             off_frames = 0
+            manual_frames = 0
+            manual_reference = None
             time.sleep(0.45)
             continue
         frame_error_since = None
+        pause_ctl.check_stop()
+        if time.monotonic() >= deadline:
+            break
         if check_popups:
             next_popup_check = time.monotonic() + 3
 
@@ -500,8 +648,7 @@ def _wait_battle(*, repeated=False, instance_screen="calyx", verify_team=False):
         if state in ("battle", "team"):
             left_result = True
         if state == "defeat":
-            _exit_result(instance_screen)
-            screen.change_to("main", max_recursion=0)
+            _exit_defeat(instance_screen)
             raise BattleDefeat("副本挑战失败，已退出关卡")
         if state == "battle":
             if not saw_battle:
@@ -509,25 +656,43 @@ def _wait_battle(*, repeated=False, instance_screen="calyx", verify_team=False):
                 deadline = time.monotonic() + BATTLE_TIMEOUT
             if detect_auto and not speed_confirmed and time.monotonic() >= next_speed_check:
                 try:
-                    speed_confirmed = ensure_double_speed(auto)
+                    with limit_input_deadline(deadline), screenshot_retry_timeout(min(3, max(0, deadline - time.monotonic()))):
+                        speed_confirmed = ensure_double_speed(auto)
                 except AdbError as error:
                     if error.code not in TRANSIENT_FRAME_ERRORS:
                         raise
                     log.warning("暂时无法检测战斗倍速，继续等待本场结算")
+                except FATAL_GAME_ERRORS:
+                    raise
+                except Exception as error:
+                    log.warning(f"暂时无法检测战斗倍速，继续等待本场结算：{error}")
                 next_speed_check = time.monotonic() + 3
-            if detect_auto and not confirmed_auto:
+            if detect_auto:
                 off_frames = off_frames + 1 if status is False else 0
                 if status is True:
+                    if not confirmed_auto:
+                        log.info("已确认触屏自动战斗开启")
                     confirmed_auto = True
-                    log.info("已确认触屏自动战斗开启")
-                elif off_frames >= 2 and time.monotonic() >= next_auto_click:
+                elif ((off_frames >= 2 and not confirmed_auto and not auto_clicks) or manual_off) and time.monotonic() >= next_auto_click:
                     if auto_clicks >= 3:
-                        raise PowerError("点击触屏自动战斗按钮后未确认开启")
-                    _tap(1721, 60)
-                    auto_clicks += 1
+                        raise PowerError("多次点按后仍确认自动战斗未开启，已中断本场挑战")
+                    confirmed_auto = False
                     off_frames = 0
-                    next_auto_click = time.monotonic() + 2
-                    log.info("已点按触屏自动战斗按钮")
+                    manual_frames = 0
+                    manual_reference = None
+                    try:
+                        with (observe_input_dispatch(auto_sent, deadline=deadline),
+                              screenshot_retry_timeout(min(3, max(0, deadline - time.monotonic())))):
+                            _tap(1721, 60)
+                        log.info("已点按触屏自动战斗按钮" if not manual_off else "检测到等待手动操作，尝试补开自动战斗")
+                    except AdbError as error:
+                        if error.code not in TRANSIENT_FRAME_ERRORS:
+                            raise
+                        log.warning(f"自动战斗点按回执待核对：{error}")
+                    except PowerError as error:
+                        log.warning(f"自动战斗点按待重试：{error}")
+                    next_auto_click = max(next_auto_click, time.monotonic() + 3)
+                    next_manual_check = max(next_manual_check, next_auto_click)
         else:
             off_frames = 0
             if state == "team" and time.monotonic() >= next_team_click:
@@ -555,6 +720,17 @@ def _wait_battle(*, repeated=False, instance_screen="calyx", verify_team=False):
 
 
 def _run_instance(instance_type, name, planned, *, borrow_for_daily=False, on_settlement=None):
+    """逐批挑战。结束时记下剩余的开拓力，总览从这个数估算恢复。"""
+    balance = []
+    try:
+        yield from _run_batches(instance_type, name, planned, balance, borrow_for_daily=borrow_for_daily,
+                                on_settlement=on_settlement)
+    finally:
+        if balance:
+            save_reading(cfg, "overview_power", balance[-1])
+
+
+def _run_batches(instance_type, name, planned, balance, *, borrow_for_daily=False, on_settlement=None):
     instance_screen, cost, _ = INSTANCES[instance_type]
     limit = batch_limit(cfg, instance_type)
     demand = borrow_for_daily if isinstance(borrow_for_daily, SupportDemand) else SupportDemand(borrow_for_daily)
@@ -562,7 +738,7 @@ def _run_instance(instance_type, name, planned, *, borrow_for_daily=False, on_se
     if instance_type == ORNAMENT:
         from tasks.touch import ornament
 
-        yield from ornament.run_instance(name, planned, limit, demand, on_settlement)
+        yield from ornament.run_instance(name, planned, limit, demand, on_settlement, balance)
         return
 
     _select_category(instance_type)
@@ -611,8 +787,13 @@ def _run_instance(instance_type, name, planned, *, borrow_for_daily=False, on_se
     borrowed = False
     retries = 0
     cleaned = False
+    completed = 0
     while remaining is None or remaining > 0:
+        from utils.runs import DETAIL_TEXT, publish_detail
         practice = quota == 0
+        total = planned or completed + (min(quota, power // cost) if is_echo else power // cost)
+        if total > completed:
+            publish_detail(DETAIL_TEXT["instance"], name=name, index=completed + 1, total=total)
         waves = limit if remaining is None else min(remaining, limit)
         if practice:
             waves = 1
@@ -668,6 +849,7 @@ def _run_instance(instance_type, name, planned, *, borrow_for_daily=False, on_se
             continue
 
         demand.won(borrowed)
+        completed += waves
         yield waves
         log.info(f"已结算 {waves} 次")
         previous, retries = waves, 0
@@ -675,6 +857,7 @@ def _run_instance(instance_type, name, planned, *, borrow_for_daily=False, on_se
             remaining -= waves
         if not practice:
             power -= waves * cost
+            balance.append(power)
         if on_settlement is not None:
             on_settlement(waves, None)
         if is_echo and not practice:
@@ -694,10 +877,20 @@ def _run_instance(instance_type, name, planned, *, borrow_for_daily=False, on_se
 
 
 def run_weekly_echo(*, borrow_for_daily=False):
-    if date.today().isoweekday() < cfg.echo_of_war_start_day_of_week:
+    if not echo_day_due(cfg, date.today()):
         log.info(f"历战余响设为周{cfg.echo_of_war_start_day_of_week}开始，跳过本次")
         return True
     name = cfg.instance_names.get(ECHO)
+    if build_target_supported(cfg, touch=True) and getattr(cfg, "build_target_enable", False):
+        from tasks.daily.buildtarget import BuildTarget
+
+        try:
+            if target := BuildTarget.get_target_echo_instance():
+                name = target[1]
+        except FATAL_GAME_ERRORS:
+            raise
+        except Exception as error:
+            log.warning(f"获取培养目标副本失败，使用配置的副本：{error}")
     if name == "无":
         return True
     with screenshot_retry_timeout(5):
@@ -718,16 +911,27 @@ def _run(borrow_for_daily, on_settlement=None):
     def run_instance(instance_type, name, planned):
         return _run_instance(instance_type, name, planned, borrow_for_daily=demand, on_settlement=on_settlement)
 
-    plan = cfg.power_plan
+    plan = remaining_plan(cfg)
     if plan:
         complete = run_plan(cfg, plan, run_instance)
         if not complete or not getattr(cfg, "power_plan_continue", True):
             return True
 
     instance_type = cfg.instance_type
+    name = cfg.instance_names.get(instance_type)
+    if build_target_supported(cfg, touch=True) and getattr(cfg, "build_target_enable", False):
+        from tasks.daily.buildtarget import BuildTarget
+
+        try:
+            if target := BuildTarget.get_target_instance():
+                instance_type, name = target
+                log.info(f"使用培养目标副本：{instance_type} · {name}")
+        except FATAL_GAME_ERRORS:
+            raise
+        except Exception as error:
+            log.warning(f"获取培养目标副本失败，使用配置的副本：{error}")
     if not isinstance(instance_type, str) or instance_type not in INSTANCES:
         raise PowerError(f"触屏清体力暂不支持 {instance_type}")
-    name = cfg.instance_names.get(instance_type)
     if name == "无":
         log.info(f"{instance_type}未开启")
         return True
