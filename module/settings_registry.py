@@ -300,6 +300,7 @@ SETTINGS = (
     _global('adbAdvancedCard.pathCard', 'adb 路径', 'run_mode', 'adb', ('adb_path',)),
     _global('adbAdvancedCard.serialCard', '设备序列号', 'run_mode', 'adb', ('adb_serial',)),
     _global('adbAdvancedCard.typeCard', '设备类型', 'run_mode', 'adb', ('adb_device_type',)),
+    _global('adbAdvancedCard.resolutionCard', '虚拟屏分辨率', 'run_mode', 'adb', ('adb_resolution',)),
     _global('adbAdvancedCard.tapCard', '点按时长（毫秒）', 'run_mode', 'adb', ('adb_tap_ms',)),
 
     # 推送

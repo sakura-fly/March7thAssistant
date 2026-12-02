@@ -70,7 +70,7 @@ class CloudSession:
         self.requests.append((cmd, params))
         if cmd == "create_display":
             return {"display_id": 42}, b""
-        if cmd in ("watchdog", "launch", "stop_app"):
+        if cmd in ("watchdog", "launch", "stop_app", "screen_power"):
             return {}, b""
         if cmd == "events":
             if self.on_events:

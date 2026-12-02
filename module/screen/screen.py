@@ -6,6 +6,7 @@ import threading
 from collections import deque
 from functools import cached_property
 
+import cv2
 import numpy as np
 
 from utils.color import green
@@ -341,6 +342,25 @@ class Screen(metaclass=SingletonMeta):
             return True
         return False
 
+    @staticmethod
+    def _navigation_scale(frame):
+        """导航素材按触屏 720p 采集；ADB 直连 1080p 时画面是它的 1.5 倍。
+
+        局部裁剪区域和模板都要同比放大，否则裁到错误位置、模板尺寸也对不上。
+        PC / 云游戏与 720p 虚拟屏这里都是 1.0，行为不变。
+        """
+        base = get_navigation_profile(cfg).resolution[0]
+        if not base or frame is None:
+            return 1.0
+        return frame.width / base
+
+    @staticmethod
+    def _scale_region(region, factor, frame):
+        """把素材坐标系的裁剪区域换算到当前画面。"""
+        left, upper, right, lower = (int(round(value * factor)) for value in region)
+        return (max(0, min(left, frame.width)), max(0, min(upper, frame.height)),
+                max(0, min(right, frame.width)), max(0, min(lower, frame.height)))
+
     def _find_screen_image(self, definition, find_type, threshold=None, *, take_screenshot=True):
         region = definition.get("image_crop")
         if region is None:
@@ -358,6 +378,10 @@ class Screen(metaclass=SingletonMeta):
         template = ImageUtils.read_image(path)
         if template is None:
             raise ProfileAssetNotFoundError(tr("触屏素材文件不存在：{path}").format(path=path))
+        factor = self._navigation_scale(frame)
+        if factor != 1.0:
+            region = self._scale_region(region, factor, frame)
+            template = cv2.resize(template, None, fx=factor, fy=factor, interpolation=cv2.INTER_AREA)
         pixels = np.asarray(frame.crop(tuple(region)).convert("RGB"))[:, :, ::-1].copy()
         score, _ = ImageUtils.scale_and_match_template(pixels, template)
         self.logger.debug(f"目标图片：{path} 导航栏相似度：{score:.2f} 匹配阈值：{threshold}")
@@ -373,9 +397,13 @@ class Screen(metaclass=SingletonMeta):
         if frame is None or frame.size != get_ui_profile(cfg).resolution:
             return False
 
+        factor = self._navigation_scale(frame)
         try:
             for region in regions:
-                pixels = np.asarray(frame.crop(tuple(region["crop"])))
+                area = region["crop"]
+                if factor != 1.0:
+                    area = self._scale_region(area, factor, frame)
+                pixels = np.asarray(frame.crop(tuple(area)))
                 lines = ocr.recognize_multi_lines(pixels) or ()
                 pause_ctl.check_stop()
                 if "instance_types" in region:

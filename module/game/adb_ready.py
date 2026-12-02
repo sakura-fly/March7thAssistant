@@ -42,36 +42,72 @@ def _load_template(name):
     return template
 
 
-def _text_point(image, keywords):
-    """在整帧里按文字找可点位置，供模板匹配不上的按钮兜底。"""
+def _ocr_lines(image):
+    """取一次文字识别结果，并统一成可安全遍历的 (文字, 置信度, 中心点) 行。
+
+    识别器在缺模型、画面未稳定时会返回空值，测试里也可能被替换成不返回具体内容的替身。
+    这里只接受能完整拆解的行，其余一律丢弃：启动检查是兜底逻辑，宁可少认一行，
+    也不能因为识别结果形状不对就让整次冷启动抛异常。
+    """
     from module.ocr import ocr
 
     try:
-        results = ocr.recognize_multi_lines(image) or []
+        results = ocr.recognize_multi_lines(image)
     except Exception as error:
         log.debug(f"ADB 启动文字识别暂不可用：{error}")
+        return []
+    if not results or isinstance(results, (str, bytes)):
+        return []
+
+    lines = []
+    try:
+        iterator = iter(results)
+    except TypeError:
+        return []
+    for item in iterator:
+        try:
+            box, (value, confidence) = item
+            center = _center(box)
+        except (TypeError, ValueError):
+            continue
+        if center is None:
+            continue
+        try:
+            score = float(confidence)
+        except (TypeError, ValueError):
+            continue
+        lines.append((str(value), score, center))
+    return lines
+
+
+def _center(box):
+    """文本框的中心点；坐标不是可解析的数值序列时返回 None。"""
+    try:
+        points = [(float(x), float(y)) for x, y in box]
+    except (TypeError, ValueError):
         return None
-    for box, (value, confidence) in results:
+    if not points:
+        return None
+    return (round(sum(x for x, _ in points) / len(points)),
+            round(sum(y for _, y in points) / len(points)))
+
+
+def _text_point(image, keywords):
+    """在整帧里按文字找可点位置，供模板匹配不上的按钮兜底。"""
+    for value, confidence, center in _ocr_lines(image):
         if confidence >= 0.6 and any(keyword in value for keyword in keywords):
-            return (round(sum(p[0] for p in box) / len(box)), round(sum(p[1] for p in box) / len(box)))
+            return center
     return None
 
 
 def _download_error_point(image):
     """「资源下载失败」弹窗：识别到错误提示时返回「确认」按钮的位置。"""
-    from module.ocr import ocr
-
-    try:
-        results = ocr.recognize_multi_lines(image) or []
-    except Exception as error:
-        log.debug(f"ADB 启动文字识别暂不可用：{error}")
-        return None
-    rows = [(value, box) for box, (value, confidence) in results if confidence >= 0.6]
+    rows = [(value, center) for value, confidence, center in _ocr_lines(image) if confidence >= 0.6]
     if not any(keyword in value for value, _ in rows for keyword in _DOWNLOAD_ERROR_TEXTS):
         return None
-    for value, box in rows:
+    for value, center in rows:
         if "确认" in value:
-            return (round(sum(p[0] for p in box) / len(box)), round(sum(p[1] for p in box) / len(box)))
+            return center
     return None
 
 
@@ -189,7 +225,9 @@ def wait_for_game(controller, timeout, *, recover=None, recover_without_frame=No
                     return name, point
             if time.monotonic() >= next_enter and (
                     (point := _match(image, "click_enter", templates["click_enter"]))
-                    or (point := _text_point(image, _CLICK_ENTER_TEXTS))):
+                    # 文字兜底只针对原生 App：云客户端用的是固定界面，模板能直接对上，
+                    # 多跑一次 OCR 只会和云端的画面确认流程抢节奏。
+                    or (cloud is None and (point := _text_point(image, _CLICK_ENTER_TEXTS)))):
                 if cloud:
                     cloud.game_frame_seen()
                     deadline = cloud.deadline

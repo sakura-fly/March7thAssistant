@@ -177,7 +177,10 @@ class _AppSession:
 
     def is_game_running(self):
         status, _ = self.request("status")
-        return status["watchdog"].get("pid", -1) > 0
+        # 刚建会话、守护进程还没上报时 status 里没有 watchdog 字段，
+        # 这时只能算「不知道有没有在跑」，按未运行处理，不能抛 KeyError。
+        watchdog = status.get("watchdog") if isinstance(status, dict) else None
+        return (watchdog or {}).get("pid", -1) > 0
 
     def close(self):
         from module.game.adb_transport import AdbError

@@ -382,20 +382,25 @@ def _guards_front(board: Board) -> bool:
 
 def _core_holds_front(board: Board) -> bool:
     """核心已在前台（不限星级）。那刻夏靠队友行动和连击叠军功，前台不安排第二个与它争位的输出。"""
-    return (board.lineup is not None and any(
-        slot.zone == "front" and slot.unit and slot.unit.name == board.core for slot in board.field))
+    return board.lineup is not None and any(
+        slot.zone == "front" and slot.unit and board.is_core(slot.unit.name) for slot in board.field)
+
+
+def _front_core(board: Board) -> Unit | None:
+    """前台上站着的核心角色（多核心阵容取任一）。"""
+    return next((slot.unit for slot in board.field
+                 if slot.zone == "front" and slot.unit and board.is_core(slot.unit.name)), None)
 
 
 def _front_competitor(board: Board, unit: Unit) -> bool:
-    # 核心守前台时才把其它输出赶去后台。但这份攻略核心(星期日)是辅助(output=False)，
-    # 它守着前台却没伤害，此时赶走唯一真输出(瓦尔特)会造成 front↔back 振荡。
-    # 核心自己不能输出时，不触发"赶走其它输出"。
-    core_guard = _guards_front(board)
-    if core_guard:
-        core_unit = next((s.unit for s in board.field if s.zone == "front" and s.unit
-                          and board.is_core(s.unit.name)), None)
-        if core_unit is not None and not core_unit.is_output:
-            core_guard = False
+    # 核心守前台时才把其它输出赶去后台。核心一星也要守，靠队友行动叠军功的那刻夏尤其如此；
+    # _guards_front 那份二星判断只用于商店补位，不能拿来当这里的门槛。
+    core_guard = _core_holds_front(board) or _guards_front(board)
+    core_unit = _front_core(board)
+    # 但这份攻略核心(星期日)是辅助(output=False)：它守着前台却没伤害，
+    # 此时赶走唯一真输出(瓦尔特)会造成 front↔back 振荡。核心自己不能输出时不触发。
+    if core_unit is not None and not core_unit.is_output:
+        core_guard = False
     return (core_guard and unit.is_output and not board.is_core(unit.name)
             and unit.name not in board.lineup.compatible_front and unit.name not in board.sustain | SPECIAL)
 

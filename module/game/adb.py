@@ -442,17 +442,34 @@ class AdbGameController(GameControllerBase):
             return
         time.sleep(0.6)
 
+    def _session_game_running(self, package):
+        """会话侧的进程查询。
+
+        设备端服务接受包名；安卓内置入口和云会话是不带参数的实现，
+        有些会话（如云游戏）干脆没有这个查询，返回 None 表示无法确认。
+        """
+        probe = getattr(self._service, "is_game_running", None)
+        if probe is None:
+            return None
+        # 这一步只是顺手清理上一轮残留，查不到就当「不知道」，绝不能因此让启动流程中断。
+        try:
+            try:
+                return bool(probe(package))
+            except TypeError:
+                return bool(probe())
+        except AdbError as error:
+            self.log_warning(f"ADB 启动前未能确认游戏状态：{error}")
+        except Exception as error:
+            self.log_debug(f"ADB 启动前无法确认游戏状态，跳过残留清理：{error}")
+        return None
+
     def _stop_stale_game(self):
         """新会话启动前清掉残留的游戏进程，避免 Asb 缓存被占用。"""
         if self._service is None:
             return
         # 包名取自当前游戏客户端：国服原生 App 与云·星穹铁道是不同的包。
         package = self.game_client.package
-        try:
-            if not self._service.is_game_running(package):
-                return
-        except AdbError as error:
-            self.log_warning(f"ADB 启动前未能确认游戏状态：{error}")
+        if self._session_game_running(package) is not True:
             return
         self.log_info("检测到上一轮残留的游戏进程，先结束再启动，避免游戏资源校验失败")
         try:
