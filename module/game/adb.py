@@ -444,15 +444,19 @@ class AdbGameController(GameControllerBase):
 
     def _stop_stale_game(self):
         """新会话启动前清掉残留的游戏进程，避免 Asb 缓存被占用。"""
+        if self._service is None:
+            return
+        # 包名取自当前游戏客户端：国服原生 App 与云·星穹铁道是不同的包。
+        package = self.game_client.package
         try:
-            if not self._service.is_game_running():
+            if not self._service.is_game_running(package):
                 return
         except AdbError as error:
             self.log_warning(f"ADB 启动前未能确认游戏状态：{error}")
             return
         self.log_info("检测到上一轮残留的游戏进程，先结束再启动，避免游戏资源校验失败")
         try:
-            self._call("stop_app", package=GAME_PACKAGE, timeout=5)
+            self._call("stop_app", package=package, timeout=5)
         except AdbError as error:
             self.log_warning(f"ADB 启动前结束游戏失败：{error}")
             return

@@ -189,6 +189,8 @@ class _AppSession:
                     self.client.request("mute", timeout=self._AUDIO_TIMEOUT, package=package, on=False)
                     self.bridge.audioRecoveryPending(False)
                 except AdbError as error:
+                    from module.logger import log
+
                     log.warning(f"游戏音频恢复仍待确认：{error}")
             if not self.client.closed:
                 self.client.request("shutdown", timeout=2)
