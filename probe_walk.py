@@ -14,8 +14,9 @@ from types import SimpleNamespace
 
 from module.game.adb import AdbGameController
 from module.logger import log
+from utils.paths import logs_dir
 
-OUT = Path("logs/probe")
+OUT = Path(logs_dir()) / "probe"
 
 
 def build_config(serial, resolution="720p"):

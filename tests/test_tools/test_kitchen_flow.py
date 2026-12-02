@@ -582,7 +582,22 @@ class KitchenFastInputTests(unittest.TestCase):
         from types import SimpleNamespace
 
         fake = SimpleNamespace(PAUSE=.1)
-        with patch.dict(sys.modules, {"pyautogui": fake}):
+        # 只有本地/云游戏的 PC 界面才经过 pyautogui；这里钉住本地后端，
+        # 否则测试会随本机配置（例如 ADB）走向不同分支。
+        with (patch.dict(sys.modules, {"pyautogui": fake}),
+              patch.object(kitchen_flow, "_control_backend", return_value="local")):
             with kitchen_flow.fast_input():
                 self.assertEqual(fake.PAUSE, 0)
+            self.assertEqual(fake.PAUSE, .1)
+
+    def test_cloud_input_leaves_pyautogui_pause_alone(self):
+        # 云游戏走 CDP 输入，pyautogui 根本不参与，不该被改动。
+        import sys
+        from types import SimpleNamespace
+
+        fake = SimpleNamespace(PAUSE=.1)
+        with (patch.dict(sys.modules, {"pyautogui": fake}),
+              patch.object(kitchen_flow, "_control_backend", return_value="cloud")):
+            with kitchen_flow.fast_input():
+                self.assertEqual(fake.PAUSE, .1)
             self.assertEqual(fake.PAUSE, .1)

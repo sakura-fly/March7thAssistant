@@ -20,6 +20,7 @@ from typing import Callable
 import psutil
 
 from utils import paths
+from utils.data_files import remove_tree
 from module.localization import tr
 from module.logger import log
 from module.update.downloader import Downloader, DownloadError, format_size
@@ -708,7 +709,8 @@ class UpdateEngine:
             del func, exc
             failed_paths.append(path)
 
-        shutil.rmtree(folder, onexc=_onexc)
+        # 用统一封装删除，兼容 Python 3.11 与 3.12+ 的回调参数差异。
+        remove_tree(folder, _onexc)
 
         if failed_paths:
             unique_paths = list(dict.fromkeys(failed_paths))

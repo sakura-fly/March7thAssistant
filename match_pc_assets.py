@@ -12,9 +12,11 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from utils.paths import error_screenshots_dir
+
 
 def main():
-    shot = sys.argv[1] if len(sys.argv) > 1 else "logs/screenshots/live-enter-0.png"
+    shot = sys.argv[1] if len(sys.argv) > 1 else f"{error_screenshots_dir()}/live-enter-0.png"
     root = Path(sys.argv[2] if len(sys.argv) > 2 else "assets/images")
     threshold = float(sys.argv[3]) if len(sys.argv) > 3 else 0.8
 
@@ -49,7 +51,7 @@ def main():
         cv2.rectangle(annotated, loc, (loc[0] + shape[1], loc[1] + shape[0]), (0, 0, 255), 3)
         cv2.putText(annotated, f"{score:.2f}", (loc[0], max(20, loc[1] - 8)),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 255), 2)
-    out = Path("logs/screenshots") / f"match-{Path(shot).stem}.png"
+    out = Path(error_screenshots_dir()) / f"match-{Path(shot).stem}.png"
     cv2.imwrite(str(out), annotated)
     print(f"标注图已保存 {out}")
 

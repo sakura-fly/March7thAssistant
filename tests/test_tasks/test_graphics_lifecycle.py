@@ -27,7 +27,9 @@ def startup(monkeypatch):
     windows.return_value.process_running.return_value = False
     monkeypatch.setattr(game, "WindowsInputApi", windows)
     monkeypatch.setattr(game, "process_session_id", lambda: 1)
+    # 登录网络异常恢复会先补一次画面再判断，替身要提供同样的入口。
     monkeypatch.setattr(game, "auto", SimpleNamespace(input_handler=SimpleNamespace(is_background=False),
+                                                      take_screenshot=Mock(return_value=True),
                                                       press_mouse=Mock(), find_element=Mock(return_value=None)))
     monkeypatch.setattr(game, "wait_until", Mock(return_value=True))
     monkeypatch.setattr(game.time, "sleep", Mock())

@@ -233,8 +233,10 @@ def test_repeatable_steps_use_the_accounts_game_day_and_observed_results(tmp_pat
 
 
 @pytest.mark.parametrize("backend,saved,shown,hidden", [
-    ("local", None, 4, False), ("adb", None, 2, False), ("nonsense", None, 0, True),
-    ("adb", [{"id": "currencywars"}], 0, True), ("local", [{"id": "currencywars"}], 1, False),
+    # ADB 后端也能跑货币战争（触屏侧只补输入通道，任务本身走 PC 流程），
+    # 因此默认快捷方式多出一个玩法菜单，单独保存的货币战争入口也应当保留。
+    ("local", None, 4, False), ("adb", None, 3, False), ("nonsense", None, 0, True),
+    ("adb", [{"id": "currencywars"}], 1, False), ("local", [{"id": "currencywars"}], 1, False),
     ("nonsense", [], 0, False), ("nonsense", [{"id": "menu", "name": "空菜单", "menu": []}], 0, False),
 ])
 def test_shortcuts_hidden_by_the_connection_are_not_reported_as_missing(backend, saved, shown, hidden):

@@ -386,7 +386,8 @@ runpy.run_path(entry, run_name="__main__")
 
 @pytest.mark.parametrize("values, invalid_key", [
     ({"control_backend": "bad_backend", "ui_profile": "pc_1080"}, "control_backend"),
-    ({"control_backend": "adb", "ui_profile": "bad_profile"}, "ui_profile"),
+    # ADB 后端的素材由虚拟屏分辨率决定，配置里的 ui_profile 不再参与，所以这里用 local 验证。
+    ({"control_backend": "local", "ui_profile": "bad_profile"}, "ui_profile"),
 ])
 def test_invalid_game_connection_keeps_task_listing_and_records_blocked_run(tmp_path, values, invalid_key):
     result = _run_with_invalid_game_connection(tmp_path, values, "main.py", "--list", "--json")
@@ -409,6 +410,21 @@ def test_invalid_game_connection_keeps_task_listing_and_records_blocked_run(tmp_
     assert record["screenshot"] is None
     assert values[invalid_key] in record["error"]
     assert json.loads(next(tmp_path.glob("*.json")).read_text(encoding="utf-8")) == record
+
+
+def test_adb_backend_ignores_ui_profile(tmp_path):
+    """ADB 后端不读 ui_profile：残留的旧值（哪怕写错了）不应报错，也不该挡住任务列表。"""
+    values = {"control_backend": "adb", "ui_profile": "bad_profile"}
+    result = _run_with_invalid_game_connection(tmp_path, values, "main.py", "--list", "--json")
+    assert result.returncode == 0, result.stderr
+    assert "daily" in {task["id"] for task in json.loads(result.stdout)}
+    assert b"ui_profile" not in result.stderr
+
+    launcher = _run_with_invalid_game_connection(tmp_path, values, "app.py", "--list")
+    assert launcher.returncode == 0, launcher.stderr
+    assert b"daily" in launcher.stdout
+    assert b"ui_profile" not in launcher.stderr
+    assert not list(tmp_path.glob("*.json"))
 
 
 class TestReadOnlyCommands:

@@ -11,10 +11,12 @@
     python live_cw_check.py [序列号] [--save 文件名]
 """
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 from module.game.adb import AdbGameController
 from module.logger import log
+from utils.paths import logs_dir
 from module.ocr import ocr
 from tasks.weekly import currency_wars_ui as ui
 
@@ -44,7 +46,7 @@ def main():
             positional.append(item)
         index += 1
     serial = positional[0] if positional else None
-    save = "logs/probe/live-cw.png"
+    save = str(Path(logs_dir()) / "probe/live-cw.png")
     if "--save" in sys.argv:
         save = sys.argv[sys.argv.index("--save") + 1]
 

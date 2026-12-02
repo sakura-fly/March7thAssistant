@@ -9,10 +9,12 @@
 """
 import sys
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 from module.game.adb import AdbGameController
 from module.logger import log
+from utils.paths import logs_dir
 
 
 def build_config(serial):
@@ -65,8 +67,9 @@ def main():
         frame = controller.capture_frame(fresh=True)
         print(f"首帧：{'无' if not frame else frame[0].size}", flush=True)
         if frame:
-            frame[0].save("logs/probe/display0-before.png")
-            print("已保存 logs/probe/display0-before.png", flush=True)
+            before = str(Path(logs_dir()) / "probe/display0-before.png")
+            frame[0].save(before)
+            print(f"已保存 {before}", flush=True)
 
         if keys:
             for key in (k.strip() for k in keys.split(",") if k.strip()):
@@ -81,8 +84,9 @@ def main():
 
         frame = controller.capture_frame(fresh=True)
         if frame:
-            frame[0].save("logs/probe/display0-after.png")
-            print("已保存 logs/probe/display0-after.png", flush=True)
+            after = str(Path(logs_dir()) / "probe/display0-after.png")
+            frame[0].save(after)
+            print(f"已保存 {after}", flush=True)
 
         status = controller.get_runtime_status()
         print(f"状态：连接={status.connected} display={status.display_id} "

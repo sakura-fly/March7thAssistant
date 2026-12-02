@@ -1182,7 +1182,9 @@ def test_android_entry_exports_debug_and_traceback_and_restores_log_levels(entry
     original_handlers = tuple(log.logger.handlers)
     handler_levels = [handler.level for handler in original_handlers]
 
-    monkeypatch.setattr(adb_ready.ImageUtils, "scale_and_match_template", lambda *_: (0.45, (0, 0)))
+    # 1080p 会带 threshold / scale_range 两个关键字参数，替身要一并接住。
+    monkeypatch.setattr(adb_ready.ImageUtils, "scale_and_match_template",
+                        lambda *_args, **_kwargs: (0.45, (0, 0)))
 
     def fail(*, on_summary):
         adb_ready._match(Image.new("RGB", (1280, 720)), "menu", None)

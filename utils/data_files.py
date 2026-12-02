@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shutil
 import stat
+import sys
 import tempfile
 import time
 import zipfile
@@ -176,6 +177,22 @@ def install_stream(target, stream):
         tmp.unlink(missing_ok=True)
 
 
+def remove_tree(path, on_error):
+    """删除目录，并把删除失败的文件交给回调处理。
+
+    ``shutil.rmtree`` 的错误回调在 Python 3.12 改名成了 ``onexc``（参数是异常对象），
+    3.11 及以前只有 ``onerror``（参数是异常三元组）。项目要同时跑在 3.11 和更新的
+    解释器上，这里统一成「回调收到异常对象」的形式，避免清理阶段因为参数名不存在而整段失败。
+    """
+    def _onerror(function, name, exc_info):
+        on_error(function, name, exc_info[1] if isinstance(exc_info, tuple) else exc_info)
+
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=_onerror)
+    else:
+        shutil.rmtree(path, onerror=_onerror)
+
+
 def remove_retired(path):
     """Remove a verified redundant copy, including Windows read-only files."""
     def retry_readonly(function, name, error):
@@ -185,7 +202,7 @@ def remove_retired(path):
         function(name)
 
     if path.is_dir() and not linked(path):
-        shutil.rmtree(path, onexc=retry_readonly)
+        remove_tree(path, retry_readonly)
     else:
         try:
             path.unlink()

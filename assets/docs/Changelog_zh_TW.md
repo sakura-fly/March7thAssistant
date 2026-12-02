@@ -16,7 +16,7 @@
 - 安卓版相容 Sui、Stellar、Nightzuku 等授權服務，改進授權狀態識別與許可權引導
 - 命令列 `--status` 新增各賬號的切換方式和待處理問題，方便 AI 助手檢查多賬號的準備情況
 - 安卓版匯出的診斷日誌增加上次程序退出原因，並補充授權服務和管理器的版本資訊，便於排查異常退出與授權問題
-- 修復多賬號通過遊戲登入記錄切換郵箱賬號時，因文字識別偏差誤報進入了其他賬號的問題
+- 修復多賬號透過遊戲登入記錄切換郵箱賬號時，因文字識別偏差誤報進入了其他賬號的問題
 - 修復部分舊版抽卡記錄及 UIGF / SRGF 檔案因缺少名稱、型別或星級而無法遷移、匯入或檢視的問題；缺少星級時會提示出金和保底統計可能不準
 - 改進安卓版和電腦版 ADB 模式的自動戰鬥檢測，圖示識別失敗且確認戰鬥停在手動操作時，會嘗試補開自動戰鬥
 - 飾品提取進入首領場地的最長等待時間延長至 120 秒，減少載入較慢時誤報超時的問題
@@ -42,7 +42,7 @@
 
 - 電腦版介面全面重做，側欄改為總覽、任務、執行、抽卡記錄、工具箱、流程編排和幫助，任務配置與程式設定分開整理
 - 新增多賬號輪流執行，僅支援 Windows 主桌面的本地客戶端，預設關閉。賬號可使用共享或獨立的任務方案，分別記錄完成狀態
-- 國服官服多賬號可通過遊戲登入框中保留的賬號記錄切換；國際服、B 服和觸屏模式繼續使用登入快照
+- 國服官服多賬號可透過遊戲登入框中保留的賬號記錄切換；國際服、B 服和觸屏模式繼續使用登入快照
 - 新增全域性搜尋，按 Ctrl+K 可查詢設定、任務、工具和幫助正文，並直接跳轉；幫助文件可在小助手內閱讀
 - 安卓版新增兌換碼任務，支援自動獲取最新兌換碼或手動批次填寫；清體力和歷戰餘響支援按遊戲內培養目標選擇副本
 - 主桌面「執行」頁可即時檢視和複製桌面分身的日誌，隱藏分身視窗後仍會同步 [#1454](https://github.com/moesnow/March7thAssistant/pull/1454) @Oc8369
@@ -86,7 +86,7 @@
 - 修復貨幣戰爭 S2 未指定目標羈絆時卡在「雙龍吟」選擇頁的問題，現在會優先選擇陣容已有的羈絆
 - 修復匯出角色面板時遇到「奇緣星魂」介面讀不到星魂等級的問題，現在會自動切回原星魂介面讀取
 - 修復搭載 Apple 晶片的 Mac 連續識別文字時記憶體佔用持續增長、長時間執行後任務可能被系統終止的問題 [#1437](https://github.com/moesnow/March7thAssistant/pull/1437) @WillQvQ
-- 修復安卓版升級後，曾使用 Root 的裝置可能無法通過 Root 或 Shizuku 啟動後臺服務的問題
+- 修復安卓版升級後，曾使用 Root 的裝置可能無法透過 Root 或 Shizuku 啟動後臺服務的問題
 - 安卓版啟動遊戲時，後臺虛擬屏若持續黑屏或長時間沒有新畫面，現在會更早提示具體情況，並指引匯出本輪日誌
 - 修復從原始碼執行時，翻譯檔案未編譯或過期，導致切換語言後仍顯示中文或舊譯文的問題 [#1439](https://github.com/moesnow/March7thAssistant/pull/1439)、[語言切換測試 #1440](https://github.com/moesnow/March7thAssistant/pull/1440) @Schrodingers-Neko
 - 最佳化效能和穩定性並修復若干已知問題
@@ -147,7 +147,7 @@
 - 電腦版設定新增「介面主題」，可選擇跟隨系統、淺色或深色，內建首頁立繪隨主題切換 [#1371](https://github.com/moesnow/March7thAssistant/pull/1371) @Oc8369
 - 新增長夜月彩蛋 [#1372](https://github.com/moesnow/March7thAssistant/pull/1372) @Oc8369
 - 官網下載區可切換電腦版和安卓版，安卓裝置預設顯示安卓版
-- 修復部分安卓裝置通過 Shizuku 啟動失敗的問題，以及 Android 14 及以上建立虛擬屏時可能失敗的問題
+- 修復部分安卓裝置透過 Shizuku 啟動失敗的問題，以及 Android 14 及以上建立虛擬屏時可能失敗的問題
 - 修復貨幣戰爭 S2 從部分介面無法進入，以及持續卡在備戰棋盤後無法重開的問題
 - 修復貨幣戰爭 S2「菇菇兔」自動重新整理期間商店識別異常、共舞確認誤判及「珠珠魚寶庫」領獎卡住的問題
 - 修復貨幣戰爭 S2 換位誤判、裝備件數讀錯和漏買經驗的問題，改進晶礦及武裝箱處理
@@ -200,7 +200,7 @@
 - 定時模式下完整執行失敗後會繼續等待下一輪 [#1365](https://github.com/moesnow/March7thAssistant/pull/1365) @ClozyA
 - 修復切換遊戲連線方式時丟失本地觸屏設定的問題。當前連線不支援的定時任務會提示原因，已在執行的任務可以繼續
 - 改進安卓版後臺遊戲靜音、異常退出後的恢復及錯誤提示。榮耀裝置等待遊戲就緒超時時會提示排查「智慧解析度」
-- 修復桌面版通過 ADB 連線多屏模擬器時截圖失敗的問題
+- 修復桌面版透過 ADB 連線多屏模擬器時截圖失敗的問題
 - 修復 Windows「免 UAC 執行」和登入自啟的計劃任務註冊問題
 - 修復角色頁缺少「角色攻略」時無法匯出角色面板，以及三星光錐掃描完畢後誤報任務失敗的問題
 - 修復飛書圖片上傳成功時誤報錯誤日誌 [#1376](https://github.com/moesnow/March7thAssistant/pull/1376) @nullpluto
@@ -235,7 +235,7 @@
 
 開拓者開拓者！快看這邊！本姑娘這次可是帶來了超級——多的驚喜！✨
 
-首先，猜猜本姑娘最近跑到哪裡去了？嘿嘿，答案是……**手機裡！** 沒錯，小助手終於有安卓版啦！只要準備好 Shizuku 或 Root，就能在後臺幫你完成日常、清清體力！就算更習慣用電腦也沒關係，桌面版現在也能通過 ADB 連線手機和模擬器啦。怎麼樣，是不是很厲害？快誇誇本姑娘！
+首先，猜猜本姑娘最近跑到哪裡去了？嘿嘿，答案是……**手機裡！** 沒錯，小助手終於有安卓版啦！只要準備好 Shizuku 或 Root，就能在後臺幫你完成日常、清清體力！就算更習慣用電腦也沒關係，桌面版現在也能透過 ADB 連線手機和模擬器啦。怎麼樣，是不是很厲害？快誇誇本姑娘！
 
 還有還有！**貨幣戰爭 S2「入畫奇航」**也已經準備就緒！這次本姑娘還帶來了全新的「連擊那刻夏」策略。魔↗術↘技↗巧↘ 新賽季當然要有新花樣嘛！哼哼，可別小看本姑娘的準備工作哦！
 
@@ -249,7 +249,7 @@
 
 希望這次的小助手，也能陪開拓者度過輕鬆愉快的每一天！
 
-- 新增安卓版，需通過 Shizuku 或 Root 後臺執行，支援日常和清體力任務
+- 新增安卓版，需透過 Shizuku 或 Root 後臺執行，支援日常和清體力任務
 - 桌面版新增「安卓裝置（ADB）」支援，可連線手機或模擬器執行日常和清體力任務
 - 貨幣戰爭適配 S2「入畫奇航」，新增「連擊那刻夏」策略
 - 適配星鐵 4.7 的星神★阿哈、飾品提取「戲劇中人」等新內容 [#1335](https://github.com/moesnow/March7thAssistant/pull/1335) @shing-yu
@@ -290,9 +290,9 @@
 - 新增角色面板匯出，支援角色屬性、光錐、星魂、技能和遺器
 - 混沌回憶新增「星啟模式」與第三隊編隊支援 [#1283](https://github.com/moesnow/March7thAssistant/pull/1283) @23swccp
 - 末日幻影新增「星啟模式」與第三隊編隊支援，完善節點推進與結算流程 [#1284](https://github.com/moesnow/March7thAssistant/pull/1284) @23swccp
-- 新增「免 UAC 執行」，開啟後 AI 助手或指令碼通過 `m7a.exe` 執行任務時無需再次確認管理員許可權
+- 新增「免 UAC 執行」，開啟後 AI 助手或指令碼透過 `m7a.exe` 執行任務時無需再次確認管理員許可權
 - 更新後自動同步已安裝到 AI 助手的 Skill
-- Docker 支援通過 `MARCH7TH_NO_RUN_IMMEDIATELY` 環境變數設定啟動後先等待定時執行 [#1303](https://github.com/moesnow/March7thAssistant/pull/1303) @StaravenX
+- Docker 支援透過 `MARCH7TH_NO_RUN_IMMEDIATELY` 環境變數設定啟動後先等待定時執行 [#1303](https://github.com/moesnow/March7thAssistant/pull/1303) @StaravenX
 - 雲遊戲單獨執行鋤大地或傳統模擬宇宙時自動使用有視窗模式 [#1314](https://github.com/moesnow/March7thAssistant/pull/1314) @AnonMoi
 - 迴圈執行統一改為定時模式，舊的「根據開拓力」配置自動遷移
 - 最佳化列表拖動與關卡翻頁，減少後臺執行時切到前臺的情況
@@ -318,7 +318,7 @@
 - 定時任務支援按星期執行，完善執行計劃展示
 - 虛構敘事新增「星啟模式」與第三隊編隊支援 [#1282](https://github.com/moesnow/March7thAssistant/pull/1282) @23swccp
 - 更新彈窗支援跨版本彙總更新記錄
-- 支援通過 Epic 啟動渠道服星穹鐵道 [#1274](https://github.com/moesnow/March7thAssistant/pull/1274) @23swccp
+- 支援透過 Epic 啟動渠道服星穹鐵道 [#1274](https://github.com/moesnow/March7thAssistant/pull/1274) @23swccp
 - 修復雲遊戲剩餘時長為 0 時容器反覆重啟的問題 [#1276](https://github.com/moesnow/March7thAssistant/pull/1276) @StaravenX
 - 最佳化兌換碼使用流程 [#1295](https://github.com/moesnow/March7thAssistant/pull/1295) @spellbook96
 - 最佳化效能和穩定性並修復若干已知問題
@@ -334,11 +334,11 @@
 - 修復好友支援列表中部分帶角標的角色頭像無法識別的問題 [#1259](https://github.com/moesnow/March7thAssistant/pull/1259) @23swccp
 - 修復差分宇宙卡在“奇物損毀”頁面的問題 [#1264](https://github.com/moesnow/March7thAssistant/pull/1264) @XX3121
 - 修復差分宇宙跨周繼續進度時，確認彈窗導致重新進入關卡失敗的問題 [#1268](https://github.com/moesnow/March7thAssistant/pull/1268) @08158
-- 修復遺器背包已滿後自動分解時，介面返回路徑異常導致任務中斷的問題 [#1267](https://github.com/moesnow/March7thAssistant/pull/1267) @08158
+- 修復遺器揹包已滿後自動分解時，介面返回路徑異常導致任務中斷的問題 [#1267](https://github.com/moesnow/March7thAssistant/pull/1267) @08158
 - 最佳化解鎖幀率失敗提示：缺少幀率配置時明確提示將影像質量改為自定義，其他錯誤顯示簡簡訊息並記錄完整日誌 [#1262](https://github.com/moesnow/March7thAssistant/pull/1262) @23swccp
 - 修復部分系統中數值輸入框顯示異常，以及輸入數字時數值意外增大的問題
 - 修復任務暫停時懸浮窗快捷鍵提示與實際狀態不一致，以及連續按暫停鍵可能誤恢復任務的問題
-- 修復通過開機自啟啟動後，長時間執行的圖形介面可能被任務計劃程式關閉的問題
+- 修復透過開機自啟啟動後，長時間執行的圖形介面可能被任務計劃程式關閉的問題
 - 修復部分配置項缺失時開關卡片顯示異常的問題
 - 最佳化介面啟動速度及長時間執行時的日誌記憶體佔用
 - 最佳化效能和穩定性並修復若干已知問題
@@ -368,7 +368,7 @@
 - 定時任務支援新增流程編排
 - 新增 Qmsg 醬 QQ 推送通知 [#1229](https://github.com/moesnow/March7thAssistant/pull/1229)
 - 修復貨幣戰爭迴圈中的結算退出與開局確認 [#1223](https://github.com/moesnow/March7thAssistant/pull/1223) @LumiaBlack51
-- 修復 SMTP 純文本模式下忽略截圖的問題 [#1217](https://github.com/moesnow/March7thAssistant/pull/1217) @23swccp
+- 修復 SMTP 純文字模式下忽略截圖的問題 [#1217](https://github.com/moesnow/March7thAssistant/pull/1217) @23swccp
 - 修復主頁卡片編輯器深色模式樣式不生效 [#1166](https://github.com/moesnow/March7thAssistant/pull/1166) @wha7ev9r
 - 修復差分宇宙貪吃麵具最後區域選擇階段的確認彈窗
 - 修復更新後未恢復托盤最小化狀態
@@ -385,7 +385,7 @@
 
 ## v2026.8.28
 - 啟動遊戲前檢測遊戲是否已在執行 [#1189](https://github.com/moesnow/March7thAssistant/pull/1189) @girl-dream
-- 郵件推送新增純文本模式 [#1173](https://github.com/moesnow/March7thAssistant/pull/1173)
+- 郵件推送新增純文字模式 [#1173](https://github.com/moesnow/March7thAssistant/pull/1173)
 - 修復自動對話失效 [#1191](https://github.com/moesnow/March7thAssistant/pull/1191) @FullError11
 - 新增新曆戰餘響的掉落物識別 [#1188](https://github.com/moesnow/March7thAssistant/pull/1188) @shing-yu
 - 防止雲遊戲無視窗模式鎖定系統滑鼠 [#1171](https://github.com/moesnow/March7thAssistant/pull/1171) @CisageX
@@ -419,7 +419,7 @@
 - 修復新開拓任務彈窗識別 [#1106](https://github.com/moesnow/March7thAssistant/pull/1106) @loader3229
 - 修復編輯主頁卡片和流程編排彈窗的深色模式適配
 - 修復混合 DPI 雙屏下獲取邏輯解析度而非物理解析度的問題
-- 修復背包介面新增超時時的確認按鈕點選處理
+- 修復揹包介面新增超時時的確認按鈕點選處理
 - 修復存在紅點時無法正常切換到材料合成
 - 最佳化效能和穩定性並修復若干已知問題
 
@@ -487,7 +487,7 @@
 - 培養目標獲取新增 “掉落物識別” 方案，遇到異常時可嘗試切換 [#948](https://github.com/moesnow/March7thAssistant/pull/948) @g60cBQ
 - 增加 OCR 模式配置，支援多種加速選項，並優化了記憶體佔用
 - 修復因週期積分線將合併導致的差分宇宙異常
-- 修復背包滿倉後會反覆嘗試分解遺器
+- 修復揹包滿倉後會反覆嘗試分解遺器
 - 修復無法正常進入 “郵件” 頁面
 - 最佳化效能和穩定性並修復若干已知問題
 
@@ -511,7 +511,7 @@
 - 差分宇宙可選星階模式 [#953](https://github.com/moesnow/March7thAssistant/pull/953) @JackyTang1
 - 圖形介面語言切換後支援熱過載&設定選項卡支援橫向滾動 [#962](https://github.com/moesnow/March7thAssistant/pull/962) @360NENZ
 - 最佳化和修復差分宇宙若干已知問題
-- 修復通過抽卡記錄複製連結後在小程式內無法使用
+- 修復透過抽卡記錄複製連結後在小程式內無法使用
 - 最佳化效能和穩定性並修復若干已知問題
 
 ## v2026.4.9
@@ -564,7 +564,7 @@
 - 修復貨幣戰爭補給階段選擇異常
 - 修復培養目標無法正確識別擬造花萼金 [#888](https://github.com/moesnow/March7thAssistant/pull/888) @g60cBQ
 - 修復非簡體中文語言修改副本型別後導致清體力出錯 [#881](https://github.com/moesnow/March7thAssistant/pull/881)
-- 修復 macOS 通過 docker 執行時 OCR 識別異常 [#891](https://github.com/moesnow/March7thAssistant/issues/891)
+- 修復 macOS 透過 docker 執行時 OCR 識別異常 [#891](https://github.com/moesnow/March7thAssistant/issues/891)
 - 修復系統睡眠或休眠後迴圈模式未按時執行的問題
 - 最佳化效能和穩定性並修復若干已知問題
 
@@ -591,15 +591,15 @@
 - 雲遊戲無視窗模式支援二維碼登入
 - 雲遊戲排隊增加預計等待時間提示
 - 升級 OCR 推理引擎和模型
-- 最佳化 “未找到執行檔” 時的報錯資訊 [解決方法](https://m7a.top/#/assets/docs/FAQ)
+- 最佳化 “未找到可執行檔案” 時的報錯資訊 [解決方法](https://m7a.top/#/assets/docs/FAQ)
 - 修復培養計劃在沒有足夠資源時執行飾品提取
 - 修復部分文字 OCR 識別異常
 - 修復托盤區恢復時日誌視窗顯示異常空白
 - 修復二維碼過期後無法正確重新整理 [#843](https://github.com/moesnow/March7thAssistant/pull/843) @eloay
 
 ## v2025.12.31
-- 支援通過米哈遊啟動器自動更新遊戲（“設定→程式”內開啟）
-- 定時任務支援新增通過啟動器預下載遊戲
+- 支援透過米哈遊啟動器自動更新遊戲（“設定→程式”內開啟）
+- 定時任務支援新增透過啟動器預下載遊戲
 - 現在同一路徑只會啟動一個圖形介面例項
 - 修復更多文字 OCR 識別異常 [#828](https://github.com/moesnow/March7thAssistant/pull/828) @loader3229
 - 修復雲遊戲不會選擇排隊佇列的問題 [#830](https://github.com/moesnow/March7thAssistant/pull/830) @loader3229
@@ -765,7 +765,7 @@
 - 修復部分選項導致圖形介面閃退
 - 修復 Gotify 推送異常
 - 模擬宇宙（Auto_Simulated_Universe）v8.04
-- 模擬宇宙支援通過 Mirror醬 進行更新
+- 模擬宇宙支援透過 Mirror醬 進行更新
 
 ## v2025.4.18
 
@@ -826,7 +826,7 @@
 - 支援開機後自動執行（設定—雜項）
 - 迴圈模式每次啟動前會重新載入配置檔案
 - 增加 “在多顯示器上進行截圖” 選項（設定—雜項） [#392](https://github.com/moesnow/March7thAssistant/pull/392) 
-- 支援自動獲取通過米哈遊啟動器安裝遊戲的路徑
+- 支援自動獲取透過米哈遊啟動器安裝遊戲的路徑
 - 最佳化主程式缺失後的報錯資訊
 
 ### 修復
@@ -931,7 +931,7 @@
 ### 新功能
 - 支援2.1新增副本和活動
 - 委託獎勵更改為一鍵領取
-- “擬造花萼（赤）”改為通過地點進行查詢
+- “擬造花萼（赤）”改為透過地點進行查詢
 - 簽到活動開關合並
 - 支援逐光撿金和支援角色選擇 “黃泉”和“加拉赫”
 
@@ -1189,8 +1189,8 @@
 ## v1.6.3
 
 ### 新功能
-- 支援通過“姬子試用”完成部分每日實訓（實驗性）
-- 支援通過“回憶一”完成部分每日實訓（實驗性）
+- 支援透過“姬子試用”完成部分每日實訓（實驗性）
+- 支援透過“回憶一”完成部分每日實訓（實驗性）
 - Python 3.12.0 強力驅動
 - 適配 Fhoe-Rail 的最新改動
 
@@ -1212,7 +1212,7 @@
 - 有極小機率將開拓力識別成“米”字
 ### 其他
 - 移除 power_total、dispatch_count、ocr_path 配置項
-- 使用消耗品前會先篩選類別避免背包物品太多
+- 使用消耗品前會先篩選類別避免揹包物品太多
 - 升級 [PaddleOCR-json_v.1.3.1](https://github.com/hiroi-sora/PaddleOCR-json/releases/tag/v1.3.1)，相容 Win7 x64
 - 支援 [RapidOCR-json_v0.2.0](https://github.com/hiroi-sora/RapidOCR-json/releases/download/v0.2.0/RapidOCR-json_v0.2.0.7z)，相容沒有 AVX 指令集的 CPU（自動判斷）
 
@@ -1395,7 +1395,7 @@
 
 
 ### 修復
-- v1.3.0 通過圖形介面生成的配置檔案不正確
+- v1.3.0 透過圖形介面生成的配置檔案不正確
 
 ## v1.3.0
 

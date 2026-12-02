@@ -114,7 +114,9 @@ def test_unsupported_entries_survive_filter_and_restore():
     editor = sc.ShortcutEditor(cfg)
     cfg.control_backend = "adb"
     menu, = sc.display_shortcuts(cfg)
-    assert menu.id == "menu" and [child.id for child in menu.menu] == ["routine"]
+    # ADB 也能跑货币战争，只有衍生的玩法菜单之外的 autoplot / divergent 会被过滤掉；
+    # 被过滤的条目仍要留在编辑器里，切回 local 后能恢复。
+    assert menu.id == "menu" and [child.id for child in menu.menu] == ["routine", "currencywars"]
     assert tuple(editor.items) == sc.load_shortcuts(cfg)
     cfg.control_backend = "local"
     assert len(sc.display_shortcuts(cfg)) == len(editor.items)

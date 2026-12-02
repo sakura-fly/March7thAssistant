@@ -26,7 +26,14 @@ def _is_dark_theme():
         return False
 
 
-def _translate(text):
+def _hint_text():
+    """启动画面的加载提示。
+
+    这个窗口在主界面之前就显示，本地化目录可能还没就绪；
+    取不到译文时退回原文，不能让翻译失败拖住启动。文案在函数内就地翻译，
+    包装器本身不再对入参二次翻译（见 i18n 规范）。
+    """
+    text = "正在加载，请稍候…"
     try:
         from module.localization import tr
 
@@ -80,7 +87,7 @@ class StartupSplash(QWidget):
         title_font.setWeight(QFont.Weight.DemiBold)
         self._titleLabel.setFont(title_font)
 
-        self._hintLabel = QLabel(_translate("正在加载，请稍候…"), self)
+        self._hintLabel = QLabel(_hint_text(), self)
         self._hintLabel.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         hint_font = QFont()
         hint_font.setPointSize(10)

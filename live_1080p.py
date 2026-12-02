@@ -16,6 +16,7 @@ import numpy as np
 from module.config.platform import get_adb_display, get_ui_profile
 from module.game.adb import AdbGameController
 from module.logger import log
+from utils.paths import error_screenshots_dir
 
 
 def build_config(serial, resolution):
@@ -116,7 +117,7 @@ def main():
             frame = controller.capture_frame(fresh=True)
             if frame:
                 image = frame[0]
-                path = f"logs/screenshots/live-{tag}-{index}.png"
+                path = f"{error_screenshots_dir()}/live-{tag}-{index}.png"
                 image.save(path)
                 print(f"  第 {index} 张：亮像素 {lit_ratio(image):.1f}% → {path}", flush=True)
             else:

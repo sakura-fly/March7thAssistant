@@ -81,4 +81,8 @@ class Visibility:
             return not self.touch and self.backend != "adb"
         if key == "screen_test":
             return not (self.touch and self.backend == "cloud")
+        if key == "kitchen":
+            # 厨房是 PC 界面上的键鼠流程，与 utils.tasks.task_is_supported 保持一致：
+            # 只有 local/cloud 的 PC 形态可用，触屏素材和 ADB 虚拟屏都进不去。
+            return self.backend in ("local", "cloud") and not self.touch
         return True

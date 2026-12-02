@@ -1,7 +1,7 @@
 import io
 import sys
 import unittest
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from itertools import count
 from pathlib import Path
 from types import SimpleNamespace
@@ -286,6 +286,10 @@ class EntryCommandTests(unittest.TestCase):
         fake_modules = {'pyautogui': desktop, 'utils.admin': SimpleNamespace(is_user_admin=lambda: True),
                         'module.ocr': SimpleNamespace(ocr=object())}
         with (patch.object(sys, 'platform', 'win32'), patch.dict(sys.modules, fake_modules),
+              patch.object(flow, 'prepare_game'), patch.object(flow, '_require_game_control'),
+              # fast_input 要读真实配置（Windows 上还会碰注册表与 ProgramData），
+              # 这里关心的是命令顺序，输入节奏由 KitchenFastInputTests 单独覆盖。
+              patch.object(flow, 'fast_input', return_value=contextmanager(lambda: (yield))()),
               patch.object(entry, 'enter_kitchen', new=actions.enter), patch.object(flow, 'run_flow', new=actions.run)):
             self.assertEqual(flow.main(['--sample-dir', 'kitchen-samples', '--wait-for-game', '2']), 0)
         self.assertEqual([call[0] for call in actions.mock_calls], ['enter', 'run'])
@@ -295,6 +299,7 @@ class EntryCommandTests(unittest.TestCase):
 
     def test_identify_page_reports_the_entry_without_game_input(self):
         with (patch.object(sys, 'platform', 'win32'), patch.object(sys, 'stdout', new_callable=io.StringIO) as output,
+              patch.object(flow, 'prepare_game'),
               patch.object(flow, '_wait_for_game', return_value=(5, (object(), None, None))),
               patch.object(entry, 'inspect_entry', return_value=entry.EntryView('locked')),
               patch.object(entry, 'enter_kitchen') as enter, patch.object(flow, 'run_flow') as run):
