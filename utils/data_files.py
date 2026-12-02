@@ -61,7 +61,10 @@ def data_lock(storage, timeout=30, *, name=".data.lock"):
 
 
 def linked(path):
-    return path.is_symlink() or path.is_junction()
+    # junction 只在 Windows 上存在；Path.is_junction() 是 Python 3.12 才加入的，
+    # 旧版本（例如 3.11）或 Linux 上按非 junction 处理即可。
+    is_junction = getattr(path, "is_junction", None)
+    return path.is_symlink() or (is_junction() if is_junction is not None else False)
 
 
 def walk_files(path):

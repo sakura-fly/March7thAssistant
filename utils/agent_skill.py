@@ -57,8 +57,10 @@ def last_sync_results() -> list:
 
 
 def _is_link(path: Path) -> bool:
-    # junction 在 Windows 上很常见，is_symlink() 对它返回 False
-    return path.is_symlink() or path.is_junction()
+    # junction 在 Windows 上很常见，is_symlink() 对它返回 False。
+    # Path.is_junction() 是 Python 3.12 才加入的，旧版本或 Linux 上按非 junction 处理。
+    is_junction = getattr(path, "is_junction", None)
+    return path.is_symlink() or (is_junction() if is_junction is not None else False)
 
 
 def _skill_files(root: Path) -> list:
