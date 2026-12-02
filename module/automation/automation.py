@@ -3,6 +3,7 @@ import time
 import math
 from contextlib import contextmanager
 from contextvars import ContextVar
+from pathlib import Path
 import cv2
 import numpy as np
 from PIL import Image
@@ -20,7 +21,8 @@ from module.game.adb_transport import AdbError
 from module.localization import tr
 from module.ocr import ocr
 from module.config import cfg
-from module.config.platform import InvalidGameConnection, TouchProfileInputError, get_control_backend, get_ui_profile
+from module.config.platform import (InvalidGameConnection, TouchProfileInputError, get_adb_display,
+                                    get_control_backend, get_ui_profile)
 
 
 _screenshot_retry_timeout = ContextVar("screenshot_retry_timeout", default=60.0)
@@ -284,19 +286,33 @@ class Automation(metaclass=SingletonMeta):
         bottom_right = (top_left[0] + int(width / scale_factor), top_left[1] + int(height / scale_factor))
         return top_left, bottom_right
 
-    def _touch_rescale(self, profile, template, scale_range):
-        """ADB 直连 1080p 时先把 720p 的界面素材放大到画面尺寸再匹配。
+    @staticmethod
+    def _is_touch_asset(target):
+        """模板是否来自触屏 720p 素材目录（assets/touch_720）。"""
+        if not isinstance(target, (str, Path)):
+            return False
+        return "assets/touch_720/" in str(target).replace("\\", "/")
+
+    def _touch_rescale(self, profile, template, scale_range, target=None):
+        """ADB 直连 1080p 时先把触屏 720p 素材放大到画面尺寸再匹配。
 
         实测 1080p 画面里的元素正是 720p 的 1.5 倍；按比例预缩放比逐尺度扫描快一个数量级
         （币战每轮观察要匹配几十张素材）。仍留 ±5% 小范围兜住渲染误差。
+
+        两处容易踩空的地方：
+        - 缩放基准得用虚拟屏的整屏宽度。带 crop 的查找截到的只是画面一部分，比如指南顶部
+          页签栏只有 1662px 宽，拿它除 1280 得到 1.30，模板比画面里的图标小一圈，
+          相似度会卡在 0.8 上不去（实测缩对 1.5 倍是 0.956）。
+        - 只有触屏素材需要放大。1080p 下流程代码（货币战争、不可知域）用的是 PC 素材
+          assets/images，与画面同比例，再乘 1.5 反而匹配不上。
         720p 画面原本就禁止缩放回退，这里维持不变；PC/云游戏完全不受影响。
         """
-        adb = get_control_backend(cfg) == "adb"
-        width = self.screenshot.width if self.screenshot is not None else 0
-        if adb and width > 1280:
-            factor = width / 1280
-            scaled = cv2.resize(template, None, fx=factor, fy=factor, interpolation=cv2.INTER_AREA)
-            return scaled, (scale_range if scale_range is not None else (factor * 0.95, factor * 1.05))
+        if get_control_backend(cfg) == "adb" and self._is_touch_asset(target):
+            size, _dpi = get_adb_display(cfg)
+            factor = size[0] / 1280
+            if factor > 1.0:
+                scaled = cv2.resize(template, None, fx=factor, fy=factor, interpolation=cv2.INTER_AREA)
+                return scaled, (scale_range if scale_range is not None else (factor * 0.95, factor * 1.05))
         if profile.name == "touch_720":
             return template, None
         return template, scale_range
@@ -325,7 +341,7 @@ class Automation(metaclass=SingletonMeta):
                 if cacheable:
                     self.img_cache[target] = {'mask': mask, 'template': template}
             if mask is None:
-                template, scale_range = self._touch_rescale(profile, template, scale_range)
+                template, scale_range = self._touch_rescale(profile, template, scale_range, target)
             screenshot = cv2.cvtColor(np.array(self.screenshot), cv2.COLOR_BGR2RGB)  # 将截图转换为RGB
             if mask is not None:
                 matchVal, matchLoc = ImageUtils.scale_and_match_template(screenshot, template, threshold, scale_range, mask)  # 执行缩放并匹配模板
@@ -407,7 +423,7 @@ class Automation(metaclass=SingletonMeta):
             template = ImageUtils.read_image(target, cv2.IMREAD_GRAYSCALE)
             if template is None:
                 raise ValueError(f"读取图片失败：{target}")
-            template, scale_range = self._touch_rescale(profile, template, scale_range)
+            template, scale_range = self._touch_rescale(profile, template, scale_range, target)
             screenshot = cv2.cvtColor(np.array(self.screenshot), cv2.COLOR_BGR2GRAY)
             matches = ImageUtils.scale_and_match_template_with_multiple_targets(
                 screenshot, template, threshold, scale_range, mask_top_right_ratio=mask_top_right_ratio
